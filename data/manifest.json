@@ -1,0 +1,21 @@
+{
+  "generatedAt": "2026-12-02",
+  "files": {
+    "catalog.json": {
+      "bytes": 4090903,
+      "sha256": "935c5639acc96256"
+    },
+    "model.json": {
+      "bytes": 1491679,
+      "sha256": "5e64670f3e6f8788"
+    },
+    "eval.json": {
+      "bytes": 5218,
+      "sha256": "d7a5207bfb994486"
+    },
+    "regional_rules.json": {
+      "bytes": 133381,
+      "sha256": "9cb760048dee0197"
+    }
+  }
+}
