@@ -1,0 +1,22 @@
+# Shared Cursor account safety ignore list
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*secret*
+*credentials*
+*.sqlite-wal
+*.sqlite-shm
+.git/
+node_modules/
+.venv/
+venv/
+__pycache__/
+dist/
+build/
+.next/
+coverage/
+# Keep raw external source dumps out of automatic indexing; use REF_PACK.md
+_external_refs/*/raw/

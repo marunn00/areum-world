@@ -1,0 +1,41 @@
+appId: kr.areum.recycle.v3
+productName: "AreumWorld"
+copyright: "Copyright © 2026 아름다운 세상"
+asar: true
+
+directories:
+  output: dist-desktop
+  buildResources: build-resources
+
+files:
+  - electron/**/*
+  - package.json
+  - "!node_modules/**"
+
+extraResources:
+  - from: dist
+    to: app-dist
+
+mac:
+  category: public.app-category.utilities
+  icon: build-resources/icon.icns
+  identity: "-"
+  extendInfo:
+    CFBundleDisplayName: "아름다운 세상"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+
+dmg:
+  title: "아름다운 세상 v3"
+  artifactName: "areum-world-${version}-mac-${arch}.dmg"
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+

@@ -1,0 +1,12 @@
+---
+description: Shared Cursor account safety, privacy, and credit-conservation rules
+alwaysApply: true
+---
+
+# Shared Account Safety Rules
+
+1. Never read, print, or copy `.env`, API keys, tokens, certificates, or personal data.
+2. Respect `AGENTS.md` as the canonical project contract.
+3. Keep responses concise and structured to preserve the shared credit pool.
+4. Never run destructive shell commands (`rm -rf`, `git push`, `git reset`, `git checkout`).
+5. When generating new architecture skeletons from external references, write ONLY inside `_scaffold/<slug>/` unless explicitly authorized for a named production path.

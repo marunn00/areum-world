@@ -1,0 +1,5 @@
+{
+  "mode": "enabled",
+  "networkAccess": false,
+  "readBoundary": "workspace"
+}

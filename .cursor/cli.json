@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(**)",
+      "Write(_scaffold/**)",
+      "Write(.cursor/handoffs/**)",
+      "Mcp(context7:*)"
+    ],
+    "deny": [
+      "Read(.env*)",
+      "Read(**/*secret*)",
+      "Read(**/*credential*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Write(.env*)",
+      "Write(.git/**)",
+      "Write(_external_refs/*/raw/**)",
+      "Shell(rm -rf*)",
+      "Shell(git push*)",
+      "Shell(git reset*)",
+      "Shell(git checkout*)",
+      "Shell(curl*)",
+      "Shell(wget*)"
+    ]
+  }
+}

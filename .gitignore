@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-desktop/
+tsconfig.tsbuildinfo
+_external_refs/
+_scaffold/
+.env
+.env.*
+.DS_Store
+*.log
+

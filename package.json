@@ -1,0 +1,42 @@
+{
+  "name": "areum-v3",
+  "version": "3.0.0",
+  "description": "아름다운 세상 v3 · 모바일 PWA & macOS 데스크톱 분리배출 동반자",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "start": "vite --port 8003 --host 127.0.0.1 --open",
+    "dev": "vite --port 8003 --host",
+    "build": "tsc -b && vite build",
+    "build:desktop-web": "VITE_DESKTOP=1 tsc -b && VITE_DESKTOP=1 vite build",
+    "desktop:run": "npm run build:desktop-web && electron .",
+    "desktop:dmg": "npm run build:desktop-web && electron-builder --mac dmg",
+    "preview": "vite preview --port 8003 --host",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "canvas-confetti": "^1.9.4",
+    "dexie": "^4.0.11",
+    "dexie-react-hooks": "^1.1.7",
+    "framer-motion": "^14.14.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^3.0.7"
+  }
+}
