@@ -5,10 +5,21 @@ import { useAppData } from "@/core/useAppData";
 import { appendEvent, updatePrefs } from "@/core/db";
 import { findRegionalRule } from "@/core/regionalRules";
 import { CATS, type RegionalRuleRecord } from "@/domain/kb";
-import type { DomainEvent } from "@/domain/schemas";
 import { dayKey } from "@/domain/feedbackLoop";
-import { extractScheduleFromPublicRule, type AgentAction } from "@/domain/agent";
-import { deriveAgentLog, parseAgentCommand, type AgentRunRecord, type RegionRef } from "@/domain/agentCommand";
+import type { AgentAction } from "@/domain/agent";
+import { deriveAgentLog, type AgentRunRecord } from "@/domain/agentCommand";
+import {
+  TRIGGER_LABEL,
+  addAwayAction,
+  addItem,
+  addListItemAction,
+  executeCommandText,
+  fillScheduleAction,
+  setRegionAction,
+  undoRunAction,
+  type ActionCtx,
+  type RunTrigger,
+} from "./agentActions";
 import {
   buildGoogleCalendarTemplateUrl,
   buildIcsExportContent,
@@ -39,7 +50,6 @@ import {
   errandKindFromText,
   hhmm,
   isDuringOuting,
-  makeDailyItemPayload,
   maskFreeText,
   mergeWindows,
   parseHhmm,
@@ -50,42 +60,10 @@ import {
   type ErrandKind,
 } from "@/domain/daily";
 
-// 저장이 끝나기 전 두 번 누른 경우를 막는다(화면의 disabled는 저장 뒤에야 바뀜).
-const inFlight = new Set<string>();
-
-async function addItem(list: DailyItem["list"], label: string, opts: Parameters<typeof makeDailyItemPayload>[2] = {}) {
-  const key = `${list}|${opts.scanId ?? opts.productId ?? opts.errandKind ?? label}`;
-  if (inFlight.has(key)) return null;
-  const payload = makeDailyItemPayload(list, label, opts);
-  if (!payload) return null;
-  inFlight.add(key);
-  try {
-    await appendEvent("DAILY_ITEM_ADDED", payload);
-  } finally {
-    inFlight.delete(key);
-  }
-  return payload;
-}
-
 async function resolveItemWith(id: string, outcome: "done" | "removed", windows: AwayWindow[]) {
   await appendEvent("DAILY_ITEM_RESOLVED", { itemId: id, outcome, duringOuting: isDuringOuting(windows, Date.now()) });
 }
 
-type RunPayload = Extract<DomainEvent, { type: "AGENT_ACTION_RUN" }>["payload"];
-type RunTrigger = RunPayload["trigger"];
-
-async function logRun(trigger: RunTrigger, kind: string, scope: string, summary: string, undo: RunPayload["undo"]) {
-  await appendEvent("AGENT_ACTION_RUN", {
-    runId: `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    trigger,
-    kind,
-    scope: scope.slice(0, 60),
-    summary: summary.slice(0, 120),
-    undo,
-  });
-}
-
-const TRIGGER_LABEL: Record<RunTrigger, string> = { auto: "알아서", tap: "맡김", command: "말로 맡김" };
 const COMMAND_EXAMPLES = ["오늘 저녁 7시부터 10시 반까지 약속", "건전지 버려야 해", "우유 다 먹었어", "아이스팩 어떻게 버려?"];
 
 /* ───────── 홈: AI 분리배출 에이전트 & 오늘 판 ───────── */
@@ -101,62 +79,15 @@ export const TodayBoardCard: React.FC<{ onRunDemoPile?: () => void; onSortQuery?
   const autoRunning = useRef(false);
 
   const agentLog = useMemo(() => deriveAgentLog(events), [events]);
-  const regionRefs = useMemo<RegionRef[]>(
-    () => (regionalBundle?.regions ?? []).map((r) => ({ id: r.id, sido: r.sido, sigungu: r.sigungu })),
-    [regionalBundle]
-  );
   const itemsById = new Map([...daily.errands, ...daily.shopping].map((i) => [i.id, i]));
-  const prevPrefs = (): Extract<NonNullable<RunPayload["undo"]>, { type: "prefs" }> => ({
-    type: "prefs",
-    prevRegionId: prefs.regionId,
-    prevSchedule: prefs.homeSchedule,
-  });
+  const ctx: ActionCtx = { prefs, daily, regionalBundle, events, showToast };
 
-  const setRegion = async (target: RegionalRuleRecord, trigger: RunTrigger) => {
-    const extracted = extractScheduleFromPublicRule(target);
-    const undo = prevPrefs();
-    await updatePrefs({ regionId: target.id, homeSchedule: { ...extracted, confirmedAt: Date.now() } });
-    if (prefs.regionId !== target.id) {
-      await appendEvent("REGION_CHANGED", { prevRegionId: prefs.regionId, nextRegionId: target.id, archivedItems: 0 });
-    }
-    await appendEvent("HOME_SCHEDULE_CONFIRMED", extracted);
-    await logRun(trigger, "region_setup", target.id, `${target.sido} ${target.sigungu} 공공 규칙을 읽고 배출 일정(${extracted.recycleDays.join("·")} ${extracted.recycleTime})을 맞췄어요`, undo);
-    showToast(`${target.sido} ${target.sigungu} 규칙과 배출 일정을 맞췄어요.`);
-  };
-
-  const fillSchedule = async (rule: RegionalRuleRecord, trigger: RunTrigger) => {
-    const extracted = extractScheduleFromPublicRule(rule);
-    const undo = prevPrefs();
-    await updatePrefs({ homeSchedule: { ...extracted, confirmedAt: Date.now() } });
-    await appendEvent("HOME_SCHEDULE_CONFIRMED", extracted);
-    await logRun(trigger, "schedule_fill", rule.id, `${rule.sigungu} 공공 규칙에서 배출 요일·시각(${extracted.recycleDays.join("·")} ${extracted.recycleTime})을 채웠어요`, undo);
-  };
-
-  const addAway = async (day: string, startMin: number, endMin: number, dayLabel: string, trigger: RunTrigger) => {
-    const prev = daily.awayWindows.filter((w) => w.day === day).map(({ startMin: s, endMin: e }) => ({ startMin: s, endMin: e }));
-    const merged = mergeWindows([...prev.map((w) => ({ day, ...w })), { day, startMin, endMin }]);
-    await appendEvent("AWAY_WINDOWS_SET", { day, windows: merged.map(({ startMin: s, endMin: e }) => ({ startMin: s, endMin: e })), source: "manual" });
-    await logRun(trigger, "away_set", day, `${dayLabel} 외출 ${hhmm(startMin)}~${hhmm(endMin)}을 넣고 배출 시간을 다시 계산했어요`, { type: "away", day, prevWindows: prev });
-    showToast(`${dayLabel} ${hhmm(startMin)}~${hhmm(endMin)} 외출을 반영해 배출 시간을 다시 잡았어요.`);
-  };
-
-  const addListItem = async (list: DailyItem["list"], label: string, opts: Parameters<typeof makeDailyItemPayload>[2], trigger: RunTrigger, scope: string) => {
-    const payload = await addItem(list, label, opts);
-    if (!payload) return false;
-    const where = list === "errand" ? "외출 보관함" : "장보기 목록";
-    await logRun(trigger, list === "errand" ? "errand_add" : "shopping_add", scope, `${where}에 '${payload.label}' 담았어요`, { type: "item", itemId: payload.itemId });
-    return true;
-  };
-
-  const undoRun = async (run: AgentRunRecord) => {
-    if (!run.undo || run.undone) return;
-    const u = run.undo;
-    if (u.type === "away") await appendEvent("AWAY_WINDOWS_SET", { day: u.day, windows: u.prevWindows, source: "manual" });
-    else if (u.type === "item") await appendEvent("DAILY_ITEM_RESOLVED", { itemId: u.itemId, outcome: "removed", duringOuting: false });
-    else await updatePrefs({ regionId: u.prevRegionId, homeSchedule: u.prevSchedule });
-    await appendEvent("AGENT_ACTION_UNDONE", { runId: run.runId });
-    showToast("방금 맡긴 일을 되돌렸어요.");
-  };
+  const setRegion = (target: RegionalRuleRecord, trigger: RunTrigger) => setRegionAction(ctx, target, trigger);
+  const fillSchedule = (rule: RegionalRuleRecord, trigger: RunTrigger) => fillScheduleAction(ctx, rule, trigger);
+  const addAway = (day: string, startMin: number, endMin: number, dayLabel: string, trigger: RunTrigger) =>
+    addAwayAction(ctx, day, startMin, endMin, dayLabel, trigger);
+  const addListItem = addListItemAction;
+  const undoRun = (run: AgentRunRecord) => undoRunAction(ctx, run);
 
   // 되돌릴 수 있고 사용자가 이미 고른 정보만 쓰는 일은 묻지 않고 처리한다. 한 번 되돌린 자동 처리는 다시 하지 않는다.
   useEffect(() => {
@@ -181,48 +112,12 @@ export const TodayBoardCard: React.FC<{ onRunDemoPile?: () => void; onSortQuery?
   }, [prefs.agentAutopilot, prefs.regionId, prefs.homeSchedule?.regionId, publicRule?.id, events.length]);
 
   const submitCommand = async (raw: string) => {
-    const cmd = parseAgentCommand(raw, Date.now(), regionRefs);
     setBusyId("command");
     try {
-      switch (cmd.kind) {
-        case "away":
-          setHeard(`외출 일정으로 이해했어요 · ${cmd.dayLabel} ${hhmm(cmd.startMin)}~${hhmm(cmd.endMin)}`);
-          await addAway(cmd.day, cmd.startMin, cmd.endMin, cmd.dayLabel, "command");
-          break;
-        case "errand": {
-          setHeard(`집 앞에 못 버리는 것으로 이해했어요 · ${cmd.label} → ${ERRAND_GUIDE[cmd.errandKind].where}`);
-          const ok = await addListItem("errand", cmd.label, { errandKind: cmd.errandKind }, "command", cmd.errandKind);
-          showToast(ok ? `외출 보관함에 담았어요. 외출하는 날 오늘 판에 같이 떠요.` : "이미 외출 보관함에 있어요.");
-          break;
-        }
-        case "shopping": {
-          setHeard(`다 쓴 물건으로 이해했어요 · '${cmd.label}' 장보기 목록에 추가`);
-          const ok = await addListItem("shopping", cmd.label, {}, "command", cmd.label);
-          showToast(ok ? "장보기 목록에 담았어요." : "이미 장보기 목록에 있어요.");
-          break;
-        }
-        case "move": {
-          const target = findRegionalRule(regionalBundle, cmd.regionId);
-          if (!target) break;
-          setHeard(`이사로 이해했어요 · ${cmd.regionName} 규칙과 일정으로 바꿔요`);
-          await setRegion(target, "command");
-          break;
-        }
-        case "sort":
-          setHeard(`버리는 법 질문으로 이해했어요 · '${cmd.query}' 바로 확인`);
-          onSortQuery?.(cmd.query);
-          break;
-        case "undo": {
-          const last = agentLog.runs.find((r) => r.undo && !r.undone);
-          setHeard(last ? `되돌리기로 이해했어요 · ${last.summary}` : "되돌릴 일이 없어요.");
-          if (last) await undoRun(last);
-          break;
-        }
-        case "unknown":
-          setHeard(cmd.hint);
-          return;
-      }
-      setCommand("");
+      const out = await executeCommandText(ctx, raw, "command");
+      setHeard(out.heard);
+      if (out.sortQuery) onSortQuery?.(out.sortQuery);
+      if (out.ok) setCommand("");
     } finally {
       setBusyId(null);
     }

@@ -57,13 +57,57 @@ function disposeMaterial(mat: THREE.Material): void {
   mat.dispose();
 }
 
+export type RenderTier = "high" | "mobile" | "low";
+
+export interface RenderQuality {
+  tier: RenderTier;
+  maxDpr: number;
+  antialias: boolean;
+  shadowMapSize: number;
+  softShadows: boolean;
+  /** 투과 재질은 매 프레임 장면을 한 번 더 그리므로 휴대폰에서는 반투명으로 바꾼다. */
+  transmission: boolean;
+  maxFps: number;
+}
+
+export function detectRenderQuality(): RenderQuality {
+  if (typeof window === "undefined") return { tier: "high", maxDpr: 2, antialias: true, shadowMapSize: 1024, softShadows: true, transmission: true, maxFps: 60 };
+  const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const cores = nav.hardwareConcurrency ?? 4;
+  const memory = nav.deviceMemory ?? 8;
+  if (!coarse && cores > 4 && memory > 4) {
+    return { tier: "high", maxDpr: 2, antialias: true, shadowMapSize: 1024, softShadows: true, transmission: true, maxFps: 60 };
+  }
+  if (cores <= 4 || memory <= 3) {
+    return { tier: "low", maxDpr: 1, antialias: false, shadowMapSize: 512, softShadows: false, transmission: false, maxFps: 30 };
+  }
+  return { tier: "mobile", maxDpr: 1.5, antialias: true, shadowMapSize: 512, softShadows: false, transmission: false, maxFps: 60 };
+}
+
+function simplifyMaterials(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mats = (obj as THREE.Mesh).material;
+    for (const mat of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+      const m = mat as THREE.MeshPhysicalMaterial;
+      if (!m.isMeshPhysicalMaterial || m.transmission <= 0) continue;
+      m.opacity = Math.min(m.opacity, Math.max(0.32, 1 - m.transmission * 0.62));
+      m.transparent = true;
+      m.depthWrite = false;
+      m.transmission = 0;
+      m.needsUpdate = true;
+    }
+  });
+}
+
 export function createStudioContext(container: HTMLElement, opts: StudioOptions = {}): StudioController | null {
+  const quality = detectRenderQuality();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: quality.antialias,
       alpha: true,
-      powerPreference: "high-performance",
+      powerPreference: quality.tier === "high" ? "high-performance" : "default",
     });
   } catch {
     return null;
@@ -71,14 +115,15 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
 
   const width = Math.max(240, container.clientWidth || 320);
   const height = Math.max(180, container.clientHeight || 240);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let dpr = Math.min(window.devicePixelRatio || 1, quality.maxDpr);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(width, height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   if (opts.shadows !== false) {
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = quality.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   }
 
   renderer.domElement.style.width = "100%";
@@ -89,6 +134,8 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
+  const onChildAdded = (e: { child: THREE.Object3D }) => simplifyMaterials(e.child);
+  if (!quality.transmission) scene.addEventListener("childadded", onChildAdded);
 
   // Offline studio environment reflections (zero external HDR downloads)
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -107,7 +154,7 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
   keyLight.position.set(4.2, 6.8, 4.5);
   if (opts.shadows !== false) {
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     keyLight.shadow.radius = 4;
@@ -270,9 +317,50 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
     if (endShot.fov) desiredFov = endShot.fov;
   };
 
-  const renderLoop = () => {
-    if (disposed) return;
+  // 화면에 보이고 탭이 앞에 있을 때만 그린다.
+  let onScreen = true;
+  let running = false;
+  const minFrameMs = 1000 / quality.maxFps - 2;
+  let lastFrameAt = 0;
+  let slowFrames = 0;
+  let sampledFrames = 0;
+
+  const shouldRun = () => !disposed && onScreen && !document.hidden;
+  const resume = () => {
+    if (running || !shouldRun()) return;
+    running = true;
+    clock.getDelta();
     rafId = window.requestAnimationFrame(renderLoop);
+  };
+  const io = new IntersectionObserver((entries) => {
+    onScreen = entries.some((e) => e.isIntersecting);
+    resume();
+  });
+  io.observe(container);
+  const onVisibility = () => resume();
+  document.addEventListener("visibilitychange", onVisibility);
+
+  const adaptResolution = (frameMs: number) => {
+    sampledFrames += 1;
+    if (frameMs > 1000 / 40) slowFrames += 1;
+    if (sampledFrames < 45) return;
+    if (slowFrames > 30 && dpr > 1) {
+      dpr = Math.max(1, dpr - 0.25);
+      renderer.setPixelRatio(dpr);
+    }
+    sampledFrames = 0;
+    slowFrames = 0;
+  };
+
+  const renderLoop = (now: number) => {
+    if (!shouldRun()) {
+      running = false;
+      return;
+    }
+    rafId = window.requestAnimationFrame(renderLoop);
+    if (!dragging && now - lastFrameAt < minFrameMs) return;
+    if (lastFrameAt) adaptResolution(now - lastFrameAt);
+    lastFrameAt = now;
     const dt = Math.min(0.05, clock.getDelta());
     const elapsed = clock.elapsedTime;
 
@@ -334,7 +422,7 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
     renderer.render(scene, camera);
   };
 
-  renderLoop();
+  resume();
 
   return {
     scene,
@@ -353,6 +441,9 @@ export function createStudioContext(container: HTMLElement, opts: StudioOptions 
       disposed = true;
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
+      io.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      scene.removeEventListener("childadded", onChildAdded);
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointermove", onPointerMove);
       el.removeEventListener("pointerup", onPointerUp);

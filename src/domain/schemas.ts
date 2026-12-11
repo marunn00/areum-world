@@ -202,7 +202,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
     type: z.literal("AGENT_ACTION_RUN"),
     payload: z.object({
       runId: z.string(),
-      trigger: z.enum(["auto", "tap", "command"]),
+      trigger: z.enum(["auto", "tap", "command", "agent"]),
       kind: z.string().max(40),
       scope: z.string().max(60),
       summary: z.string().max(120),

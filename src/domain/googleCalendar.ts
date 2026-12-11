@@ -515,13 +515,28 @@ export function parseIcsEditableEvents(icsText: string, nowMs = Date.now(), days
 const BACKEND_URL_KEY = "areum_backend_url_v1";
 
 export function getBackendApiBase(): string {
-  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_BACKEND_URL?.trim();
-  if (envUrl) return envUrl.replace(/\/+$/, "");
   try {
-    return (window.localStorage.getItem(BACKEND_URL_KEY) ?? "").trim().replace(/\/+$/, "");
+    const saved = (window.localStorage.getItem(BACKEND_URL_KEY) ?? "").trim().replace(/\/+$/, "");
+    if (saved) return saved;
   } catch {
-    return "";
+    // ignore storage failures
   }
+  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_BACKEND_URL?.trim();
+  return envUrl ? envUrl.replace(/\/+$/, "") : "";
+}
+
+export function setBackendApiBase(rawUrl: string): string {
+  const clean = rawUrl.trim().replace(/\/+$/, "");
+  if (clean && !/^https?:\/\/[^/\s]+/i.test(clean)) {
+    throw new Error("http:// 또는 https:// 로 시작하는 주소를 입력해 주세요.");
+  }
+  try {
+    if (clean) window.localStorage.setItem(BACKEND_URL_KEY, clean);
+    else window.localStorage.removeItem(BACKEND_URL_KEY);
+  } catch {
+    // ignore storage failures
+  }
+  return clean;
 }
 
 /**

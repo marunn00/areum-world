@@ -17,7 +17,6 @@ const require = createRequire(import.meta.url);
 const PW_CANDIDATES = [
   process.env.PLAYWRIGHT_PATH,
   "playwright",
-  "/Users/joseongjun/.npm/_npx/9833c18b2d85bc59/node_modules/playwright",
 ].filter(Boolean);
 
 let chromium;

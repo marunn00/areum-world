@@ -15,6 +15,8 @@
     "desktop:dmg": "npm run build:desktop-web && electron-builder --mac dmg",
     "preview": "vite preview --port 8003 --host",
     "backend": "node worker/local-server.mjs",
+    "agent:connect": "node scripts/agent-connect.mjs",
+    "mcp": "node worker/mcp-stdio.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

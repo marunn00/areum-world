@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { FeatureFlags, FeatureModule } from "@/core/featureRegistry";
+import type { FeatureFlags } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import {
@@ -449,10 +449,4 @@ const RoomTab: React.FC = () => {
   );
 };
 
-export const roomModule: FeatureModule = {
-  id: "room",
-  name: "방·업적",
-  description: "내 방 꾸미기, 졸업식, 도전과제, 백업과 설정을 한곳에서 관리해요.",
-  navItem: { id: "room", label: "방·업적", icon: "game", order: 5 },
-  Component: RoomTab,
-};
+export default RoomTab;

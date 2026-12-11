@@ -9,4 +9,6 @@ art-src/raw/
 .env.*
 .DS_Store
 *.log
+*.areum.bak
+worker/.data/
 

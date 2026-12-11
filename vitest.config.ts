@@ -8,7 +8,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "worker/**/*.test.ts"],
     exclude: ["node_modules", "dist", "dist-desktop", "_external_refs", "_scaffold"],
   },
 });

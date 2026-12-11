@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<script type="importmap">
+{ "imports": {
+  "three": "/node_modules/three/build/three.module.js",
+  "three/addons/": "/node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body style="margin:0;background:#fff6e3">
+<script type="module">
+import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { ITEMS, buildBin } from "/art-pipeline/models.js";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x000000, 0);
+document.body.appendChild(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+function makeScene() {
+  const scene = new THREE.Scene();
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.85;
+  const key = new THREE.DirectionalLight(0xfff0d8, 2.4);
+  key.position.set(-6, 9, 7);
+  const rim = new THREE.DirectionalLight(0xdcecff, 1.4);
+  rim.position.set(7, 5, -8);
+  const fill = new THREE.HemisphereLight(0xfffaf0, 0xe8d9bd, 0.6);
+  scene.add(key, rim, fill);
+  return scene;
+}
+
+function build(kind, key, state) {
+  return kind === "bin" ? buildBin(key) : ITEMS[key].build(state);
+}
+
+const framing = new Map();
+function frameFor(kind, key, state) {
+  const id = kind + ":" + key + ":" + state;
+  if (framing.has(id)) return framing.get(id);
+  const o = build(kind, key, state);
+  o.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(o);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const radius = Math.hypot(size.x, size.y, size.z) / 2;
+  const f = { center, radius, height: size.y };
+  framing.set(id, f);
+  return f;
+}
+
+window.shot = ({ kind, key, state = 0, yaw = 0, size = 1024, elev = 14, fov = 26 }) => {
+  renderer.setSize(size, size, false);
+  const scene = makeScene();
+  const f = frameFor(kind, key, state);
+  const pivot = new THREE.Group();
+  pivot.position.set(f.center.x, 0, f.center.z);
+  const obj = build(kind, key, state);
+  obj.position.x -= f.center.x;
+  obj.position.z -= f.center.z;
+  pivot.add(obj);
+  pivot.rotation.y = THREE.MathUtils.degToRad(yaw);
+  scene.add(pivot);
+  const cam = new THREE.PerspectiveCamera(fov, 1, 0.5, 2000);
+  const dist = (f.radius / Math.sin(THREE.MathUtils.degToRad(fov / 2))) * 1.02;
+  const e = THREE.MathUtils.degToRad(elev);
+  const target = new THREE.Vector3(f.center.x, f.center.y, f.center.z);
+  cam.position.set(target.x, target.y + Math.sin(e) * dist, target.z + Math.cos(e) * dist);
+  cam.lookAt(target);
+  renderer.render(scene, cam);
+  return renderer.domElement.toDataURL("image/png");
+};
+window.ready = true;
+</script>
+</body>
+</html>

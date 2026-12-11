@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAppStore, type TabId } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { CharSprite, PixelNavIcon } from "@/shared/pixel/sprites";
 import { TOSS_SPRING, TossPageSlide } from "@/shared/motion/toss";
 import { OfflineStatusPill } from "@/shared/components/OfflineStatusPill";
+import { AgentBridgeHost } from "@/features/daily/AgentBridge";
 import { FEATURE_MODULES, getModuleByTab } from "./moduleRegistry";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -98,10 +99,13 @@ export const AppShell: React.FC = () => {
       <main className="app-main" id="main-content" style={{ overflowX: "clip" }}>
         <AnimatePresence mode="wait" initial={false}>
           <TossPageSlide pageKey={activeTab} direction={direction}>
-            {ActiveComponent ? <ActiveComponent /> : null}
+            <Suspense fallback={<div className="stage-loading" role="status" style={{ minHeight: 240 }}>화면을 불러오고 있어요…</div>}>
+              {ActiveComponent ? <ActiveComponent /> : null}
+            </Suspense>
           </TossPageSlide>
         </AnimatePresence>
       </main>
+      <AgentBridgeHost />
 
       <nav className="app-nav" aria-label="주요 메뉴">
         {FEATURE_MODULES.map((mod) => {

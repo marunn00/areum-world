@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { FeatureModule } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { appendEvent, updatePrefs } from "@/core/db";
@@ -10,8 +9,10 @@ import { computeCategoryShares, computeECE } from "@/domain/stats";
 import { AnimatePresence, motion } from "framer-motion";
 import { TOSS_FAST_EASE, TossCard } from "@/shared/motion/toss";
 import { MiniGamesHub } from "./MiniGamesHub";
-import { RecyclingBook3D } from "./RecyclingBook3D";
-import { UpcycleCraft3D } from "./UpcycleCraft3D";
+import { lazy3D } from "@/shared/components/Lazy3D";
+
+const RecyclingBook3D = lazy3D(() => import("./RecyclingBook3D").then((m) => m.RecyclingBook3D), 420);
+const UpcycleCraft3D = lazy3D(() => import("./UpcycleCraft3D").then((m) => m.UpcycleCraft3D), 420);
 import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { BlobThumb } from "@/shared/ui/BlobThumb";
 import { LearnAnalyticsCharts } from "@/shared/components/FintechCharts";
@@ -533,10 +534,4 @@ const LearnTab: React.FC = () => {
   );
 };
 
-export const learnModule: FeatureModule = {
-  id: "learn",
-  name: "기록·학습",
-  description: "스캔 기록 확인·정정, 복습 퀴즈와 미니게임, 오답 전시관, 통계·회고",
-  navItem: { id: "learn", label: "기록·학습", icon: "log", order: 2 },
-  Component: LearnTab,
-};
+export default LearnTab;

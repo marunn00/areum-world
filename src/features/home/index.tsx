@@ -33,8 +33,11 @@ import { TOSS_SPRING, TossCard, fireGentleConfetti } from "@/shared/motion/toss"
 import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { BlobThumb } from "@/shared/ui/BlobThumb";
 import { PileScannerCard, type BatchSaveItem } from "./PileScannerCard";
-import { SortBoard } from "./SortBoard";
+import { lazy3D } from "@/shared/components/Lazy3D";
+
+const SortBoard = lazy3D(() => import("./SortBoard").then((m) => m.SortBoard));
 import { ScanDailyLinks, TodayBoardCard } from "@/features/daily/components";
+import { AgentConnectCard } from "@/features/daily/AgentBridge";
 
 const QUICK_CHIPS: Array<{ label: string; query: string; sprite: ItemSpriteKey }> = [
   { label: "커피 봉지", query: "커피 봉지", sprite: "coffee" },
@@ -599,6 +602,8 @@ const HomeTab: React.FC = () => {
           executeScan(q, "text", contamination);
         }}
       />
+
+      <AgentConnectCard />
 
       {/* 2. 대놓고 한눈에 보이는 핵심 기능 8종 런치패드 */}
       <section className="card feature-deck" aria-label="핵심 기능 한눈에">

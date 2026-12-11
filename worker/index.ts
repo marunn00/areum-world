@@ -6,10 +6,20 @@
  * - /api/oauth/google/start & /callback : optional server-assisted Google Calendar OAuth (env secrets only)
  */
 
+import { createKvStore, handleAgentHub, isAgentHubPath } from "./agentHub.mjs";
+
+interface KvNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 export interface Env {
   ALLOWED_ORIGINS?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  PUBLIC_BASE_URL?: string;
+  AGENT_KV?: KvNamespaceLike;
 }
 
 const TRUSTED_ICAL_HOSTS = [
@@ -168,6 +178,19 @@ async function handleDropoffs(req: Request, url: URL, env: Env): Promise<Respons
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const hubPath = new URL(req.url).pathname.replace(/\/+$/, "");
+    if (isAgentHubPath(hubPath)) {
+      if (!env.AGENT_KV) {
+        return jsonResp({ ok: false, error: "에이전트 연결 저장소(AGENT_KV)가 아직 Worker에 연결되지 않았어요." }, 503, req, env);
+      }
+      const res = await handleAgentHub(req, {
+        store: createKvStore(env.AGENT_KV),
+        env: { ALLOWED_ORIGINS: env.ALLOWED_ORIGINS ?? "", PUBLIC_BASE_URL: env.PUBLIC_BASE_URL ?? "" },
+        clientIp: req.headers.get("CF-Connecting-IP") ?? "unknown",
+        maxInboxWaitS: 8,
+      });
+      if (res) return res;
+    }
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(req, env) });
     }
@@ -182,6 +205,8 @@ export default {
             icalProxy: true,
             osmDropoff: true,
             googleOAuth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+            agentHub: Boolean(env.AGENT_KV),
+            mcp: Boolean(env.AGENT_KV),
           },
         },
         200,

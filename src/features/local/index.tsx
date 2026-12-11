@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { FeatureModule } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { appendEvent, updatePrefs } from "@/core/db";
@@ -16,7 +15,9 @@ import {
   type DropoffPoint,
   type HousingPresetId,
 } from "@/domain/localDropoff";
-import { PublicRule3DStage } from "./PublicRule3DStage";
+import { lazy3D } from "@/shared/components/Lazy3D";
+
+const PublicRule3DStage = lazy3D(() => import("./PublicRule3DStage").then((m) => m.PublicRule3DStage), 360);
 import { LocalDropoffRadarCard } from "./LocalDropoffRadarCard";
 import { RecycleCalendarCard } from "./RecycleCalendarCard";
 
@@ -408,11 +409,4 @@ const LocalTab: React.FC = () => {
   );
 };
 
-export const localModule: FeatureModule = {
-  id: "local",
-  name: "동네·규칙",
-  description: "시군구 공공 규칙과 우리 집 실제 배출 일정을 3단계로 확인해요.",
-  flagKey: "regional3Layer",
-  navItem: { id: "local", label: "동네·규칙", icon: "stats", order: 4 },
-  Component: LocalTab,
-};
+export default LocalTab;

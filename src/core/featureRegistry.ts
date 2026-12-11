@@ -23,7 +23,7 @@ export interface FeatureModule {
     icon: "scan" | "log" | "rec" | "stats" | "game";
     order: number;
   };
-  Component?: React.FC;
+  Component?: React.ComponentType;
 }
 
 interface AppUIState {

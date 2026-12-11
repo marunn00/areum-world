@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import type { FeatureModule } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { appendEvent } from "@/core/db";
@@ -18,7 +17,9 @@ import {
   type CuratedProduct,
 } from "@/domain/curatedCatalog";
 import { CATS } from "@/domain/kb";
-import { NutrientStudio } from "./NutrientStudio";
+import { lazy3D } from "@/shared/components/Lazy3D";
+
+const NutrientStudio = lazy3D(() => import("./NutrientStudio").then((m) => m.NutrientStudio), 360);
 
 type Seg = "rank" | "rate" | "nutri";
 const SEGS: Array<{ id: Seg; label: string }> = [
@@ -538,10 +539,4 @@ const RecTab: React.FC = () => {
   );
 };
 
-export const recModule: FeatureModule = {
-  id: "rec",
-  name: "영양 정보",
-  description: "7대 포장 형태별 3D 실물 모형, 결측 0% 영양 기준치 시각화, 맞춤 추천과 대체품",
-  navItem: { id: "rec", label: "영양 정보", icon: "rec", order: 3 },
-  Component: RecTab,
-};
+export default RecTab;

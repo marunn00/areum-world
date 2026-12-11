@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "areum": {
+      "command": "node",
+      "args": [
+        "worker/mcp-stdio.mjs"
+      ]
+    }
+  }
+}
