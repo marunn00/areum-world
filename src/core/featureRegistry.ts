@@ -28,11 +28,15 @@ export interface FeatureModule {
 
 interface AppUIState {
   activeTab: TabId;
+  learnSeg: "book" | "craft" | "scans" | "quiz" | "mistakes" | "stats";
+  recSeg: "rank" | "rate" | "nutri";
   toast: string | null;
   offline: boolean;
   flags: FeatureFlags;
   pendingScanId: string | null;
   setTab: (tab: TabId) => void;
+  setLearnSeg: (seg: AppUIState["learnSeg"]) => void;
+  setRecSeg: (seg: AppUIState["recSeg"]) => void;
   showToast: (msg: string) => void;
   setOffline: (v: boolean) => void;
   toggleFlag: (key: keyof FeatureFlags) => void;
@@ -43,6 +47,8 @@ let toastTimer: number | undefined;
 
 export const useAppStore = create<AppUIState>((set) => ({
   activeTab: "home",
+  learnSeg: "book",
+  recSeg: "rank",
   toast: null,
   offline: typeof navigator !== "undefined" ? !navigator.onLine : false,
   flags: {
@@ -55,6 +61,8 @@ export const useAppStore = create<AppUIState>((set) => ({
   },
   pendingScanId: null,
   setTab: (tab) => set({ activeTab: tab }),
+  setLearnSeg: (learnSeg) => set({ learnSeg }),
+  setRecSeg: (recSeg) => set({ recSeg }),
   showToast: (msg) => {
     set({ toast: msg });
     if (toastTimer) window.clearTimeout(toastTimer);

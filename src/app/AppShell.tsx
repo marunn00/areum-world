@@ -4,6 +4,7 @@ import { useAppStore, type TabId } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { CharSprite, PixelNavIcon } from "@/shared/pixel/sprites";
 import { TOSS_SPRING, TossPageSlide } from "@/shared/motion/toss";
+import { OfflineStatusPill } from "@/shared/components/OfflineStatusPill";
 import { FEATURE_MODULES, getModuleByTab } from "./moduleRegistry";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -20,7 +21,7 @@ export const AppShell: React.FC = () => {
   const offline = useAppStore((s) => s.offline);
   const showToast = useAppStore((s) => s.showToast);
 
-  const { prefs, derived } = useAppData();
+  const { prefs, derived, agent } = useAppData();
   const [installEv, setInstallEv] = useState<BeforeInstallPromptEvent | null>(null);
   const prevTabRef = useRef<TabId>(activeTab);
   const [direction, setDirection] = useState(1);
@@ -64,6 +65,7 @@ export const AppShell: React.FC = () => {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">본문 바로가기</a>
       <header className="app-hd">
         <div className="hd-inner">
           <div className="brand">
@@ -74,15 +76,15 @@ export const AppShell: React.FC = () => {
               <div className="brand-title">아름다운 세상</div>
               <div className="brand-sub">
                 {prefs.regionId ? `${prefs.regionId} · ` : "전국 공통 · "}
-                혼자서도 척척 분리배출
+                {agent.modeLabel}
               </div>
             </div>
           </div>
 
           <div className="hd-pills">
-            {offline && <span className="offline-pill">오프라인</span>}
+            <OfflineStatusPill offline={offline} />
             {installEv && (
-              <button type="button" className="week-pill" style={{ minHeight: 40 }} onClick={triggerInstall}>
+              <button type="button" className="week-pill" style={{ minHeight: 34 }} onClick={triggerInstall}>
                 앱 설치
               </button>
             )}

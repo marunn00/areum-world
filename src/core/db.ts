@@ -59,6 +59,25 @@ export function makeId(prefix = "ev"): string {
     .slice(2, 6)}`;
 }
 
+export const EVENT_DEDUP_WINDOW_MS = 1200; // 더블탭 중복 저장 방지 구간
+
+export interface PreRestoreSnapshot {
+  savedAt: number;
+  prefs: UserPrefs;
+  events: DomainEvent[];
+  barcodeDict: BarcodeDictRow[];
+}
+
+export function buildEventFingerprint(type: string, payload: unknown): string {
+  return `${type}:${JSON.stringify(payload)}`;
+}
+
+let lastAppendRecord: { fp: string; ts: number; event: DomainEvent } | null = null;
+
+export function resetEventDedupCache() {
+  lastAppendRecord = null;
+}
+
 /**
  * L0 불변 이벤트 추가 (Zod 스키마 검증 후 append-only 저장 + EventBus 발행)
  */
@@ -68,6 +87,15 @@ export async function appendEvent<T extends DomainEvent["type"]>(
   customTs?: number
 ): Promise<Extract<DomainEvent, { type: T }>> {
   const ts = customTs ?? Date.now();
+  const fp = buildEventFingerprint(type, payload);
+  if (
+    customTs == null &&
+    lastAppendRecord &&
+    lastAppendRecord.fp === fp &&
+    Math.abs(ts - lastAppendRecord.ts) <= EVENT_DEDUP_WINDOW_MS
+  ) {
+    return lastAppendRecord.event as Extract<DomainEvent, { type: T }>;
+  }
   const raw = {
     id: makeId(type.toLowerCase().slice(0, 4)),
     ts,
@@ -78,8 +106,48 @@ export async function appendEvent<T extends DomainEvent["type"]>(
   };
   const parsed = DomainEventSchema.parse(raw) as Extract<DomainEvent, { type: T }>;
   await db.events.add(parsed);
+  if (customTs == null) {
+    lastAppendRecord = { fp, ts, event: parsed };
+  }
   eventBus.emit(parsed);
   return parsed;
+}
+
+export async function savePreRestoreSnapshot(): Promise<PreRestoreSnapshot> {
+  const [events, prefs, barcodeDict] = await Promise.all([
+    db.events.toArray(),
+    loadPrefs(),
+    db.barcodeDict.toArray(),
+  ]);
+  const snapshot: PreRestoreSnapshot = { savedAt: Date.now(), prefs, events, barcodeDict };
+  await db.kvState.put({ key: "pre_restore_snapshot", value: snapshot, updatedAt: snapshot.savedAt });
+  return snapshot;
+}
+
+export async function loadPreRestoreSnapshot(): Promise<PreRestoreSnapshot | null> {
+  const row = await db.kvState.get("pre_restore_snapshot");
+  if (!row || !row.value || typeof row.value !== "object") return null;
+  const v = row.value as Partial<PreRestoreSnapshot>;
+  if (!Array.isArray(v.events) || !v.prefs || typeof v.savedAt !== "number") return null;
+  return v as PreRestoreSnapshot;
+}
+
+export async function rollbackLastRestore(): Promise<{ restoredEvents: number } | null> {
+  const snap = await loadPreRestoreSnapshot();
+  if (!snap) return null;
+  const parsed = DomainEventSchema.array().parse(snap.events);
+  await db.transaction("rw", db.events, db.kvState, db.barcodeDict, async () => {
+    await db.events.clear();
+    if (parsed.length) await db.events.bulkAdd(parsed);
+    await db.kvState.put({ key: "user_prefs", value: snap.prefs, updatedAt: Date.now() });
+    await db.barcodeDict.clear();
+    if (Array.isArray(snap.barcodeDict) && snap.barcodeDict.length) {
+      await db.barcodeDict.bulkAdd(snap.barcodeDict);
+    }
+    await db.kvState.delete("pre_restore_snapshot");
+  });
+  resetEventDedupCache();
+  return { restoredEvents: parsed.length };
 }
 
 export async function saveThumbnailBlob(blob: Blob): Promise<string> {

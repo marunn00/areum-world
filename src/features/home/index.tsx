@@ -33,6 +33,8 @@ import { TOSS_SPRING, TossCard, fireGentleConfetti } from "@/shared/motion/toss"
 import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { BlobThumb } from "@/shared/ui/BlobThumb";
 import { PileScannerCard, type BatchSaveItem } from "./PileScannerCard";
+import { SortBoard } from "./SortBoard";
+import { ScanDailyLinks, TodayBoardCard } from "@/features/daily/components";
 
 const QUICK_CHIPS: Array<{ label: string; query: string; sprite: ItemSpriteKey }> = [
   { label: "커피 봉지", query: "커피 봉지", sprite: "coffee" },
@@ -62,10 +64,13 @@ interface PendingScaffold {
 }
 
 const HomeTab: React.FC = () => {
-  const { derived, prefs, publicRule } = useAppData();
+  const { derived, prefs, publicRule, daily } = useAppData();
   const flags = useAppStore((s) => s.flags);
   const showToast = useAppStore((s) => s.showToast);
   const setTab = useAppStore((s) => s.setTab);
+  const setLearnSeg = useAppStore((s) => s.setLearnSeg);
+  const setRecSeg = useAppStore((s) => s.setRecSeg);
+  const scanCardRef = useRef<HTMLDivElement>(null);
 
   const [query, setQuery] = useState("");
   const [contamination, setContamination] = useState(false);
@@ -494,52 +499,136 @@ const HomeTab: React.FC = () => {
   const activeCatMeta = activeScan?.finalCategory ? CATS[activeScan.finalCategory] : null;
   const needsAttention = activeScan ? (activeScan.hold && activeScan.status === "unconfirmed") || activeScan.conflictWithRule : false;
 
+  const featureTiles = [
+    {
+      id: "book3d",
+      icon: "01",
+      title: "입체 분리배출 도감 북",
+      desc: "책 위에 뜨는 3D 모형 · 공식 출처",
+      badge: "3D 도감",
+      tone: "ok",
+      onClick: () => {
+        setLearnSeg("book");
+        setTab("learn");
+      },
+    },
+    {
+      id: "craft3d",
+      icon: "02",
+      title: "3D 공예 스튜디오",
+      desc: "화분·정리함·랜턴 · 다각도 카메라",
+      badge: "3D 체험",
+      tone: "info",
+      onClick: () => {
+        setLearnSeg("craft");
+        setTab("learn");
+      },
+    },
+    {
+      id: "cal3d",
+      icon: "03",
+      title: "1인가구 달력 · 3층 규칙",
+      desc: "색 진하기 배출 추천 · 3D 규칙 스택",
+      badge: publicRule ? publicRule.sigungu : "추천 달력",
+      tone: publicRule ? "ok" : "info",
+      onClick: () => setTab("local"),
+    },
+    {
+      id: "nutri3d",
+      icon: "04",
+      title: "영양 블록 · 단백질 캐릭터",
+      desc: "성분별 입체 블록 · 아미노 두부 큐브",
+      badge: "3D 영양",
+      tone: "ok",
+      onClick: () => {
+        setRecSeg("nutri");
+        setTab("rec");
+      },
+    },
+    {
+      id: "pile",
+      icon: "05",
+      title: "묶음 사진 AI 분석",
+      desc: "겹친 쓰레기 분할 · 송장 모자이크",
+      badge: "AI 비전",
+      tone: "info",
+      onClick: () => void handleDemoMessyPile(),
+    },
+    {
+      id: "games",
+      icon: "06",
+      title: "분리배출 미니게임 4종",
+      desc: "낙하 받기 · OX · 짝 · 부품 분리",
+      badge: "4종 플레이",
+      tone: "",
+      onClick: () => {
+        setLearnSeg("quiz");
+        setTab("learn");
+      },
+    },
+    {
+      id: "errands",
+      icon: "07",
+      title: "외출 보관함 · 캘린더",
+      desc: "폐건전지·폐의약품 · 외출 자동 재조정",
+      badge: `${daily.errands.length}건 대기`,
+      tone: daily.errands.length > 0 ? "ok" : "",
+      onClick: () => setTab("local"),
+    },
+    {
+      id: "unbox",
+      icon: "08",
+      title: "택배 언박싱 팩",
+      desc: "아이스팩·완충재 6종 원클릭 분류",
+      badge: "6종 팩",
+      tone: "",
+      onClick: () => {
+        setUnboxingOpen(true);
+        scanCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      },
+    },
+  ];
+
   return (
     <div>
-      {/* 1. 귀여운 픽셀 마당 & 7명의 통 친구 (강제 할 일·퀘스트 없이 여유로운 시작) */}
-      <section className="yard-stage" aria-label="분리배출 마당">
-        <div className="yard-sky-row">
-          <div className="bubble">{bubbleText}</div>
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.95 }}
-            transition={TOSS_SPRING}
-            className="btn sm"
-            onClick={() => setTab("learn")}
-            style={{ flexShrink: 0, background: "#fff" }}
-          >
-            게임 4종
-          </motion.button>
-        </div>
+      {/* 1. AI 분리배출 에이전트 코파일럿 & 오늘 판 */}
+      <TodayBoardCard
+        onRunDemoPile={handleDemoMessyPile}
+        onSortQuery={(q) => {
+          setQuery(q);
+          executeScan(q, "text", contamination);
+        }}
+      />
 
-        <div className="yard-bins">
-          {BIN_FRIENDS.map((bf) => {
-            const m = derived.mastery[bf.k];
-            const isSel = selectedBin === bf.k;
-            const isGrad = m.stage === "graduated";
-            return (
-              <motion.button
-                key={bf.k}
-                type="button"
-                whileTap={{ scale: 0.92 }}
-                transition={TOSS_SPRING}
-                className={`bin-btn ${isSel ? "open" : ""}`}
-                onClick={() => onBinClick(bf.k, bf.say)}
-                aria-label={`${bf.short} 친구`}
-              >
-                {isGrad && <span className="grad-crown" title="졸업 도우미">★</span>}
-                <BinSprite colors={bf.c} happy={isSel || isGrad} />
-                <span className="bin-lbl">{bf.short}</span>
-                <span className="bin-prog">
-                  <i style={{ width: `${Math.min(100, Math.round(m.score * 100))}%` }} />
-                </span>
-              </motion.button>
-            );
-          })}
+      {/* 2. 대놓고 한눈에 보이는 핵심 기능 8종 런치패드 */}
+      <section className="card feature-deck" aria-label="핵심 기능 한눈에">
+        <div className="card-h">
+          <span>핵심 기능 한눈에</span>
+          <span className="pill info">8가지 바로 실행</span>
+        </div>
+        <div className="feature-grid">
+          {featureTiles.map((f) => (
+            <motion.button
+              key={f.id}
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              transition={TOSS_SPRING}
+              className="feature-tile"
+              onClick={f.onClick}
+            >
+              <div className="row nowrap" style={{ justifyContent: "space-between", width: "100%", marginBottom: 4 }}>
+                <span className="feature-ico" aria-hidden="true">{f.icon}</span>
+                <span className={`pill${f.tone ? ` ${f.tone}` : ""}`} style={{ fontSize: 10.5 }}>{f.badge}</span>
+              </div>
+              <div className="feature-title">{f.title}</div>
+              <div className="feature-desc">{f.desc}</div>
+            </motion.button>
+          ))}
         </div>
       </section>
 
-      {/* 2. 모바일 촬영 · 텍스트 검색 · 택배 언박싱 팩 */}
+      {/* 3. 모바일 촬영 · 텍스트 검색 · 택배 언박싱 팩 */}
+      <div ref={scanCardRef}>
       <TossCard>
         <div className="card-h">
           <span>무엇을 버릴까요?</span>
@@ -687,6 +776,50 @@ const HomeTab: React.FC = () => {
           ))}
         </div>
       </TossCard>
+      </div>
+
+      {/* 4. 픽셀 마당 & 7명의 통 친구 (숙련도·졸업 현황) */}
+      <section className="yard-stage" aria-label="분리배출 마당">
+        <div className="yard-sky-row">
+          <div className="bubble">{bubbleText}</div>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.95 }}
+            transition={TOSS_SPRING}
+            className="btn sm"
+            onClick={() => setTab("learn")}
+            style={{ flexShrink: 0, background: "#fff" }}
+          >
+            게임 4종
+          </motion.button>
+        </div>
+
+        <div className="yard-bins">
+          {BIN_FRIENDS.map((bf) => {
+            const m = derived.mastery[bf.k];
+            const isSel = selectedBin === bf.k;
+            const isGrad = m.stage === "graduated";
+            return (
+              <motion.button
+                key={bf.k}
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                transition={TOSS_SPRING}
+                className={`bin-btn ${isSel ? "open" : ""}`}
+                onClick={() => onBinClick(bf.k, bf.say)}
+                aria-label={`${bf.short} 친구`}
+              >
+                {isGrad && <span className="grad-crown" title="졸업 도우미">★</span>}
+                <BinSprite colors={bf.c} happy={isSel || isGrad} />
+                <span className="bin-lbl">{bf.short}</span>
+                <span className="bin-prog">
+                  <i style={{ width: `${Math.min(100, Math.round(m.score * 100))}%` }} />
+                </span>
+              </motion.button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* 2-B. 다중·묶음 사진 정밀 분석 워크스페이스 */}
       {pileSession && (
@@ -886,6 +1019,7 @@ const HomeTab: React.FC = () => {
             </div>
           ) : (
             <>
+              <SortBoard item={activeScan.item} category={activeScan.finalCategory} steps={activeScan.steps} />
               <ol className="steps-list">
                 {activeScan.steps.map((st, idx) => (
                   <li key={idx}>{st}</li>
@@ -1004,6 +1138,12 @@ const HomeTab: React.FC = () => {
               {activeScan.productId ? "연결 상품 변경" : "포장 식품 연결"}
             </button>
           </div>
+          <ScanDailyLinks
+            inputText={activeScan.inputText}
+            category={activeScan.finalCategory}
+            scanId={activeScan.id}
+            productId={activeScan.productId}
+          />
         </TossCard>
       )}
 

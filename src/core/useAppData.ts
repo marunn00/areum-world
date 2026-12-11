@@ -3,6 +3,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { DEFAULT_PREFS, type DomainEvent, type UserPrefs } from "@/domain/schemas";
 import { deriveFeedbackState, type FeedbackDerivedState } from "@/domain/feedbackLoop";
 import { ACHIEVEMENTS, evaluateAchievements } from "@/domain/achievements";
+import { composeTodayBoard, deriveDailyState, type DailyState, type TodayBoard } from "@/domain/daily";
+import { runLocalAgent, type AgentSnapshot } from "@/domain/agent";
 import type { RegionalRuleRecord } from "@/domain/kb";
 import { appendEvent, db, migrateV2ToV3 } from "./db";
 import { findRegionalRule, loadRegionalRules, type RegionalRulesBundle } from "./regionalRules";
@@ -16,6 +18,9 @@ export interface AppDataSnapshot {
   unlocked: Record<string, boolean>;
   regionalBundle: RegionalRulesBundle | null;
   publicRule: RegionalRuleRecord | null;
+  daily: DailyState;
+  board: TodayBoard;
+  agent: AgentSnapshot;
 }
 
 const AppDataContext = createContext<AppDataSnapshot | null>(null);
@@ -68,12 +73,40 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     document.documentElement.dataset.theme = prefs.theme || "forest";
   }, [prefs.theme]);
 
+  // 미루기 만료·외출 시간 창이 시각에 따라 바뀌므로 분 단위로 다시 계산한다.
+  const [minuteTick, setMinuteTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setMinuteTick(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const safeEvents = events ?? [];
   const derived = useMemo(() => deriveFeedbackState(safeEvents, prefs), [safeEvents, prefs]);
+  const daily = useMemo(() => deriveDailyState(safeEvents, minuteTick), [safeEvents, minuteTick]);
+  const board = useMemo(() => composeTodayBoard(prefs, daily, minuteTick), [prefs, daily, minuteTick]);
   const unlocked = useMemo(() => evaluateAchievements(derived, prefs), [derived, prefs]);
   const publicRule = useMemo(
     () => findRegionalRule(regionalBundle, prefs.regionId),
     [regionalBundle, prefs.regionId]
+  );
+  const prevRule = useMemo(
+    () => findRegionalRule(regionalBundle, daily.lastMove?.prevRegionId ?? null),
+    [regionalBundle, daily.lastMove?.prevRegionId]
+  );
+  const topRegion = regionalBundle?.regions[0] ?? null;
+  const agent = useMemo(
+    () =>
+      runLocalAgent({
+        prefs,
+        publicRule,
+        prevRule,
+        topRegion,
+        derived,
+        daily,
+        board,
+        nowTs: minuteTick,
+      }),
+    [prefs, publicRule, prevRule, topRegion, derived, daily, board, minuteTick]
   );
 
   // 앱 전체 단 1곳에서만 스팀식 도전과제 L0 기록 수행 (중복 방지 + 초기화/복원 시 정상 재동기화)
@@ -127,8 +160,11 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unlocked,
       regionalBundle,
       publicRule,
+      daily,
+      board,
+      agent,
     }),
-    [events, safeEvents, prefs, derived, unlocked, regionalBundle, publicRule]
+    [events, safeEvents, prefs, derived, unlocked, regionalBundle, publicRule, daily, board, agent]
   );
 
   return React.createElement(AppDataContext.Provider, { value: snapshot }, children);

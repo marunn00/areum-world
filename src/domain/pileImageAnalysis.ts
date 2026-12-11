@@ -1,4 +1,5 @@
 import type { CategoryId } from "./schemas";
+import { computeGaussianRecognition, type GaussianRecognitionReport } from "./gaussianVision";
 
 /** 정규화 좌표 [0..1] 바운딩 박스 */
 export interface NormalizedBox {
@@ -28,6 +29,8 @@ export interface RegionVisualCues {
   edgeDensity: number;
   /** 색·질감 기반 참고 빠른 선택지 (AI 확신도가 아닌 참고 후보) */
   quickHintCats: CategoryId[];
+  /** 3단계 공간·특징 가우스 벡터 인식 리포트 */
+  gaussian: GaussianRecognitionReport;
 }
 
 export interface DetectedRegionProposal {
@@ -304,6 +307,21 @@ export function analyzeRegionCues(
     surfaceTags.push("구겨짐·복잡한 경계");
   }
 
+  const gaussian = computeGaussianRecognition(rgba, lum, edgeMag, width, height, box, {
+    stainRatio,
+    edgeDensity,
+    piiSuspected,
+  });
+
+  // Merge Gaussian top candidates ahead of heuristic hints for higher recognition accuracy
+  const mergedHints: CategoryId[] = [];
+  for (const cand of gaussian.candidates) {
+    if (!mergedHints.includes(cand.category)) mergedHints.push(cand.category);
+  }
+  for (const h of quickHintCats) {
+    if (!mergedHints.includes(h)) mergedHints.push(h);
+  }
+
   return {
     dominantTone,
     surfaceTags,
@@ -311,7 +329,8 @@ export function analyzeRegionCues(
     stainSuspected,
     piiSuspected,
     edgeDensity: Number(edgeDensity.toFixed(3)),
-    quickHintCats,
+    quickHintCats: mergedHints.slice(0, 3),
+    gaussian,
   };
 }
 

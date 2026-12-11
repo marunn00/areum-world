@@ -4,6 +4,7 @@ dist-desktop/
 tsconfig.tsbuildinfo
 _external_refs/
 _scaffold/
+art-src/raw/
 .env
 .env.*
 .DS_Store

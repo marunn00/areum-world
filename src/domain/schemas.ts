@@ -171,6 +171,75 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
       missedItems: z.array(z.object({ item: z.string(), category: CategoryIdSchema })),
     }),
   }),
+  BaseEventSchema.extend({
+    type: z.literal("AWAY_WINDOWS_SET"),
+    payload: z.object({
+      day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      windows: z.array(z.object({ startMin: z.number().int().min(0).max(1440), endMin: z.number().int().min(0).max(1440) })),
+      source: z.enum(["manual", "ics", "google"]),
+    }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("DAILY_ITEM_ADDED"),
+    payload: z.object({
+      itemId: z.string(),
+      list: z.enum(["errand", "shopping"]),
+      label: z.string().max(40),
+      errandKind: z.enum(["medicine", "battery", "lamp", "bag", "other"]).nullable(),
+      productId: z.string().nullable(),
+      scanId: z.string().nullable(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("DAILY_ITEM_RESOLVED"),
+    payload: z.object({ itemId: z.string(), outcome: z.enum(["done", "removed"]), duringOuting: z.boolean().default(false) }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("BOARD_CARD_RESOLVED"),
+    payload: z.object({ cardId: z.string(), outcome: z.enum(["done", "snooze", "skip"]) }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("AGENT_ACTION_RUN"),
+    payload: z.object({
+      runId: z.string(),
+      trigger: z.enum(["auto", "tap", "command"]),
+      kind: z.string().max(40),
+      scope: z.string().max(60),
+      summary: z.string().max(120),
+      undo: z
+        .discriminatedUnion("type", [
+          z.object({
+            type: z.literal("away"),
+            day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            prevWindows: z.array(z.object({ startMin: z.number().int().min(0).max(1440), endMin: z.number().int().min(0).max(1440) })),
+          }),
+          z.object({ type: z.literal("item"), itemId: z.string() }),
+          z.object({
+            type: z.literal("prefs"),
+            prevRegionId: z.string().nullable(),
+            prevSchedule: z
+              .object({
+                regionId: z.string(),
+                recycleDays: z.array(z.string()),
+                recycleTime: z.string(),
+                generalDays: z.array(z.string()),
+                buildingNote: z.string(),
+                confirmedAt: z.number(),
+              })
+              .nullable(),
+          }),
+        ])
+        .nullable(),
+    }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("AGENT_ACTION_UNDONE"),
+    payload: z.object({ runId: z.string() }),
+  }),
+  BaseEventSchema.extend({
+    type: z.literal("HOUSEMATES_SET"),
+    payload: z.object({ names: z.array(z.string().max(10)).max(6) }),
+  }),
 ]);
 
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
@@ -202,6 +271,7 @@ export interface UserPrefs {
   }>;
   weeklyReviewSeenAt: number | null;
   notifiedRadarIds: string[];
+  agentAutopilot: boolean;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -218,4 +288,5 @@ export const DEFAULT_PREFS: UserPrefs = {
   movingBoxes: [],
   weeklyReviewSeenAt: null,
   notifiedRadarIds: [],
+  agentAutopilot: true,
 };

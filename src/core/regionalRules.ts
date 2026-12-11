@@ -5,6 +5,8 @@ export interface RegionalRulesBundle {
   portalModified: string;
   collectedAt: string;
   freshnessNote: string;
+  singleHouseholdSource?: string;
+  singleHouseholdRefDate?: string;
   count: number;
   regions: RegionalRuleRecord[];
 }

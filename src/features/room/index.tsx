@@ -1,13 +1,24 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { FeatureFlags, FeatureModule } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
-import { appendEvent, db, resetAllData, seedDemoData, updatePrefs } from "@/core/db";
+import {
+  appendEvent,
+  db,
+  loadPreRestoreSnapshot,
+  resetAllData,
+  rollbackLastRestore,
+  savePreRestoreSnapshot,
+  seedDemoData,
+  updatePrefs,
+  type BarcodeDictRow,
+  type PreRestoreSnapshot,
+} from "@/core/db";
 import { recClient } from "@/core/recClient";
 import { ACHIEVEMENTS, DECOR, isDecorUnlocked, type DecorItem } from "@/domain/achievements";
 import { decryptBackup, encryptBackup } from "@/domain/cryptoBackup";
 import { CATS } from "@/domain/kb";
-import { DomainEventSchema, type CategoryId, type UserPrefs } from "@/domain/schemas";
+import { DomainEventSchema, type CategoryId, type DomainEvent, type UserPrefs } from "@/domain/schemas";
 import { CharSprite, RoomCanvas } from "@/shared/pixel/sprites";
 import { BottomSheet } from "@/shared/ui/BottomSheet";
 
@@ -186,7 +197,18 @@ const BackupSection: React.FC = () => {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<{
+    exportedAt?: number;
+    prefs: UserPrefs;
+    events: DomainEvent[];
+    barcodeDict: BarcodeDictRow[];
+  } | null>(null);
+  const [rollbackSnap, setRollbackSnap] = useState<PreRestoreSnapshot | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void loadPreRestoreSnapshot().then(setRollbackSnap);
+  }, []);
 
   const exportBackup = async () => {
     setBusy(true);
@@ -207,27 +229,70 @@ const BackupSection: React.FC = () => {
     }
   };
 
-  const importBackup = async (file: File) => {
+  const previewBackup = async (file: File) => {
     setBusy(true);
     try {
-      const data = await decryptBackup<{ version: number; prefs: UserPrefs; events: unknown[]; barcodeDict?: Array<{ barcode: string; productId: string; productName: string; brand: string; confirmedAt: number; confirmCount: number; source: "user_confirmed" }> }>(await file.text(), password);
+      const data = await decryptBackup<{
+        version: number;
+        exportedAt?: number;
+        prefs: UserPrefs;
+        events: unknown[];
+        barcodeDict?: BarcodeDictRow[];
+      }>(await file.text(), password);
       if (data.version !== 3 || !Array.isArray(data.events) || !data.prefs) throw new Error("지원하지 않는 백업 형식이에요.");
       const parsed = DomainEventSchema.array().parse(data.events);
-      await db.transaction("rw", db.events, db.kvState, db.barcodeDict, async () => {
-        await db.events.clear();
-        await db.events.bulkAdd(parsed);
-        await db.kvState.put({ key: "user_prefs", value: data.prefs, updatedAt: Date.now() });
-        if (Array.isArray(data.barcodeDict)) {
-          await db.barcodeDict.clear();
-          if (data.barcodeDict.length) await db.barcodeDict.bulkAdd(data.barcodeDict);
-        }
+      setPendingRestore({
+        exportedAt: data.exportedAt,
+        prefs: data.prefs,
+        events: parsed,
+        barcodeDict: Array.isArray(data.barcodeDict) ? data.barcodeDict : [],
       });
-      showToast(`기록 ${parsed.length}건을 복원했어요.`);
     } catch (e) {
-      showToast(e instanceof SyntaxError || (e instanceof DOMException && e.name === "OperationError") ? "암호가 맞지 않거나 파일이 손상됐어요." : e instanceof Error ? e.message : "복원에 실패했어요.");
+      showToast(
+        e instanceof SyntaxError || (e instanceof DOMException && e.name === "OperationError")
+          ? "암호가 맞지 않거나 파일이 손상됐어요."
+          : e instanceof Error
+          ? e.message
+          : "백업 파일을 확인하지 못했어요."
+      );
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!pendingRestore) return;
+    setBusy(true);
+    try {
+      const snap = await savePreRestoreSnapshot();
+      await db.transaction("rw", db.events, db.kvState, db.barcodeDict, async () => {
+        await db.events.clear();
+        if (pendingRestore.events.length) await db.events.bulkAdd(pendingRestore.events);
+        await db.kvState.put({ key: "user_prefs", value: pendingRestore.prefs, updatedAt: Date.now() });
+        await db.barcodeDict.clear();
+        if (pendingRestore.barcodeDict.length) await db.barcodeDict.bulkAdd(pendingRestore.barcodeDict);
+      });
+      setRollbackSnap(snap);
+      showToast(`기록 ${pendingRestore.events.length}건을 복원했어요. 필요하면 바로 되돌릴 수 있어요.`);
+      setPendingRestore(null);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : "복원에 실패했어요.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const undoRestore = async () => {
+    setBusy(true);
+    try {
+      const res = await rollbackLastRestore();
+      setRollbackSnap(null);
+      showToast(res ? `복원 전 기록 ${res.restoredEvents}건으로 되돌렸어요.` : "되돌릴 스냅샷이 없어요.");
+    } catch {
+      showToast("복원 되돌리기에 실패했어요.");
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -281,10 +346,37 @@ const BackupSection: React.FC = () => {
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) void importBackup(f);
+            if (f) void previewBackup(f);
           }}
         />
-        <p className="tiny">가져오면 지금 기록이 백업 내용으로 바뀌어요.</p>
+        <p className="tiny">가져오기 전에 바뀔 기록 건수를 먼저 보여 주고, 복원 뒤에도 한 번 되돌릴 수 있어요.</p>
+        {pendingRestore && (
+          <div className="caution-box" role="region" aria-label="복원 미리보기" style={{ marginTop: 10 }}>
+            <b>복원 전 미리보기</b>
+            <p className="tiny" style={{ margin: "4px 0" }}>
+              현재 기록 {events.length}건 → 백업 기록 <b>{pendingRestore.events.length}건</b> · 바코드 사전 {pendingRestore.barcodeDict.length}건
+              {pendingRestore.exportedAt ? ` · 백업일 ${new Date(pendingRestore.exportedAt).toLocaleDateString("ko-KR")}` : ""}
+            </p>
+            <div className="row" style={{ marginTop: 8 }}>
+              <button type="button" className="btn pri sp" disabled={busy} onClick={() => void confirmRestore()}>
+                이 내용으로 복원하기
+              </button>
+              <button type="button" className="btn sp" disabled={busy} onClick={() => setPendingRestore(null)}>
+                취소
+              </button>
+            </div>
+          </div>
+        )}
+        {rollbackSnap && !pendingRestore && (
+          <div className="row" style={{ marginTop: 10, alignItems: "center" }}>
+            <span className="tiny sp" style={{ margin: 0 }}>
+              복원 직전 기록({rollbackSnap.events.length}건)이 임시 보관되어 있어요.
+            </span>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void undoRestore()}>
+              방금 복원 되돌리기
+            </button>
+          </div>
+        )}
       </div>
       )}
 

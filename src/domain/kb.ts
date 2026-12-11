@@ -583,6 +583,9 @@ export interface RegionalRuleRecord {
   dept: string;
   tel: string;
   areaCount: number;
+  singleHouseholds?: number | null;
+  totalHouseholds?: number | null;
+  singleHouseholdRatio?: number | null;
 }
 
 export interface MergedRegionalGuide {

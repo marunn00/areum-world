@@ -6,8 +6,19 @@ import { useAppData } from "@/core/useAppData";
 import { appendEvent } from "@/core/db";
 import { recClient } from "@/core/recClient";
 import type { CatalogProduct, RecItemResult } from "@/domain/recommender";
-import { formatSafeNutrition } from "@/domain/feedbackLoop";
 import { TOSS_FAST_EASE } from "@/shared/motion/toss";
+import { AddToShoppingButton, ShoppingListCard } from "@/features/daily/components";
+import { NutriCompareChart, RecEvalChart } from "@/shared/components/FintechCharts";
+import {
+  CURATED_CATEGORIES,
+  CURATED_PRODUCTS,
+  findCuratedAlternatives,
+  toExactNutritionRows,
+  type CuratedCategoryKey,
+  type CuratedProduct,
+} from "@/domain/curatedCatalog";
+import { CATS } from "@/domain/kb";
+import { NutrientStudio } from "./NutrientStudio";
 
 type Seg = "rank" | "rate" | "nutri";
 const SEGS: Array<{ id: Seg; label: string }> = [
@@ -122,7 +133,7 @@ const ProductSearch: React.FC<{ onResults: (items: CatalogProduct[] | null) => v
 
 
 /* ───────── 맞춤 추천 ───────── */
-const RankSeg: React.FC<{ ratings: Ratings }> = ({ ratings }) => {
+const RankSeg: React.FC<{ ratings: Ratings; evalData: Record<string, unknown> | null }> = ({ ratings, evalData }) => {
   const [data, setData] = useState<Awaited<ReturnType<typeof recClient.rank>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ratingKey = JSON.stringify(ratings);
@@ -143,16 +154,19 @@ const RankSeg: React.FC<{ ratings: Ratings }> = ({ ratings }) => {
   if (!data) return <section className="card" role="status">맞춤 추천을 계산하는 중이에요...</section>;
 
   return (
-    <section className="card">
-      <div className="card-h">나를 위한 추천 10개</div>
-      {data.lowData && (
-        <div className="caution-box">평가가 적어서 인기·성분 기준이 섞여 있어요. 취향 평가 탭에서 더 남겨 주세요.</div>
-      )}
-      {data.items.map((r) => {
-        const p = data.products[r.id];
-        return p ? <ProductRow key={r.id} product={p} ratings={ratings} result={r} /> : null;
-      })}
-    </section>
+    <div>
+      <section className="card">
+        <div className="card-h">나를 위한 추천 10개</div>
+        {data.lowData && (
+          <div className="caution-box">평가가 적어서 인기·성분 기준이 섞여 있어요. 취향 평가 탭에서 더 남겨 주세요.</div>
+        )}
+        {data.items.map((r) => {
+          const p = data.products[r.id];
+          return p ? <ProductRow key={r.id} product={p} ratings={ratings} result={r} /> : null;
+        })}
+      </section>
+      <RecEvalChart evalData={evalData} />
+    </div>
   );
 };
 
@@ -203,117 +217,238 @@ const RateSeg: React.FC<{ ratings: Ratings }> = ({ ratings }) => {
   );
 };
 
-/* ───────── 영양·대체품 ───────── */
+function curatedToChartProduct(p: CuratedProduct): CatalogProduct {
+  return {
+    id: p.id,
+    name: p.name,
+    brand: p.brand,
+    category: p.twin.formBadge,
+    is_new: false,
+    flavor: {
+      sweet: Math.min(1, p.nutrition.sugar_g / 25),
+      salty: Math.min(1, p.nutrition.sodium_mg / 1200),
+      spicy: 0,
+      rich: Math.min(1, p.nutrition.fat_g / 15),
+    },
+    nutrition: { ...p.nutrition },
+    health: {
+      grade: p.nutriGrade,
+      score: p.nutriScore,
+      index: Math.max(0, Math.min(100, Math.round(80 - p.nutriScore * 3))),
+    },
+  };
+}
+
+/* ───────── 영양·대체품 (편의점 매출 TOP 56 · 7대 포장 카테고리 × 8종 결측 0%) ───────── */
 const NutriSeg: React.FC<{ ratings: Ratings }> = ({ ratings }) => {
-  const [picks, setPicks] = useState<CatalogProduct[] | null>(null);
-  const [results, setResults] = useState<CatalogProduct[] | null>(null);
-  const [selected, setSelected] = useState<CatalogProduct | null>(null);
-  const [alt, setAlt] = useState<Awaited<ReturnType<typeof recClient.alternatives>> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [activeCat, setActiveCat] = useState<CuratedCategoryKey | "top56">("top56");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<CuratedProduct>(
+    () => CURATED_PRODUCTS.find((p) => p.cvsRank === 1) ?? CURATED_PRODUCTS[0]
+  );
 
-  useEffect(() => {
-    let alive = true;
-    recClient
-      .coldStartPicks(8)
-      .then((r) => alive && setPicks(r))
-      .catch((e) => alive && setError(errMsg(e)));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const trimmed = query.trim().toLowerCase();
+  const visibleProducts = trimmed
+    ? CURATED_PRODUCTS.filter(
+        (p) =>
+          p.name.toLowerCase().includes(trimmed) ||
+          p.brand.toLowerCase().includes(trimmed) ||
+          p.twin.formBadge.toLowerCase().includes(trimmed) ||
+          p.twin.packagingDetail.toLowerCase().includes(trimmed) ||
+          `#${p.cvsRank}` === trimmed
+      ).sort((a, b) => a.cvsRank - b.cvsRank)
+    : activeCat === "top56"
+    ? [...CURATED_PRODUCTS].sort((a, b) => a.cvsRank - b.cvsRank)
+    : CURATED_PRODUCTS.filter((p) => p.category === activeCat).sort((a, b) => a.cvsRank - b.cvsRank);
 
-  useEffect(() => {
-    setAlt(null);
-    if (!selected) return;
-    let alive = true;
-    recClient
-      .alternatives(selected.id, ratings, 3)
-      .then((r) => alive && setAlt(r))
-      .catch((e) => alive && setError(errMsg(e)));
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
-
-  const list = results ?? picks;
+  const activeCatMeta = activeCat === "top56" ? null : CURATED_CATEGORIES.find((c) => c.id === activeCat) ?? CURATED_CATEGORIES[0];
+  const alternatives = findCuratedAlternatives(selected);
+  const selectedChartObj = curatedToChartProduct(selected);
+  const altChartObjs = alternatives.map(curatedToChartProduct);
 
   return (
     <div>
       <section className="card">
-        <div className="card-h">제품 고르기</div>
-        <ProductSearch onResults={setResults} placeholder="영양을 볼 제품 검색" />
-        {error && <div className="caution-box" role="alert">{error}</div>}
-        {list ? (
-          list.length ? (
-            <div className="chips">
-              {list.map((p) => (
+        <div className="card-h">
+          <div>
+            <span className="eyebrow-tag">CONVENIENCE TOP 56 · 7×8 BALANCED · 0% MISSING</span>
+            <div style={{ marginTop: 2 }}>편의점 매출 TOP 56 실물 제품 고르기</div>
+          </div>
+          <span className="pill ok">7카테고리 × 8종</span>
+        </div>
+        <p className="sub-text" style={{ marginBottom: 10 }}>
+          편의점 매출 상위 56종을 7개 포장 카테고리에 중복 없이 균형 배치했어요(각 8종, 결측 0%). 실물 3D 모형으로 영양과 배출을 함께 비교해요.
+        </p>
+
+        {/* Top 56 + 7 packaging/recycling categories */}
+        <div className="chips" role="tablist" aria-label="포장·분리배출 카테고리 및 매출 TOP 56" style={{ marginBottom: 10 }}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!trimmed && activeCat === "top56"}
+            className={`chip${!trimmed && activeCat === "top56" ? " on" : ""}`}
+            onClick={() => {
+              setQuery("");
+              setActiveCat("top56");
+            }}
+          >
+            매출 TOP 56
+          </button>
+          {CURATED_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={!trimmed && activeCat === cat.id}
+              className={`chip${!trimmed && activeCat === cat.id ? " on" : ""}`}
+              onClick={() => {
+                setQuery("");
+                setActiveCat(cat.id);
+                const first = CURATED_PRODUCTS.filter((p) => p.category === cat.id).sort((a, b) => a.cvsRank - b.cvsRank)[0];
+                if (first) setSelected(first);
+              }}
+            >
+              {CATS[cat.recycleCategory].icon} {cat.shortLabel} (8)
+            </button>
+          ))}
+        </div>
+
+        <input
+          className="input-box"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="제품·포장 검색 (예: 삼각김밥, 새우깡, 포카리, 빼빼로, 우유팩)"
+          aria-label="포장·영양 제품 검색"
+          style={{ marginBottom: 8 }}
+        />
+
+        {!trimmed && (
+          <div className="tiny" style={{ marginTop: 0, marginBottom: 8 }}>
+            {activeCatMeta ? (
+              <>
+                <b>{activeCatMeta.label}</b> · {activeCatMeta.formSummary}
+              </>
+            ) : (
+              <>
+                <b>편의점 매출 TOP 56 균형 분포</b> · 1~14 / 15~28 / 29~42 / 43~56 구간마다 7개 카테고리 각 2종씩 고르게 수록
+              </>
+            )}
+          </div>
+        )}
+
+        {visibleProducts.length ? (
+          <div className="curated-grid curated-grid-scroll" role="listbox" aria-label="선택 가능한 제품 목록">
+            {visibleProducts.map((p) => {
+              const isOn = selected.id === p.id;
+              return (
                 <button
                   key={p.id}
                   type="button"
-                  className={`chip ${selected?.id === p.id ? "on" : ""}`}
-                  style={{ minHeight: 44, textAlign: "left", maxWidth: "100%" }}
+                  role="option"
+                  aria-selected={isOn}
+                  className={`curated-item-btn${isOn ? " on" : ""}`}
                   onClick={() => setSelected(p)}
                 >
-                  {p.name}
+                  <div className="curated-item-top">
+                    <span className="row nowrap" style={{ gap: 4 }}>
+                      <span className="curated-rank-pill">#{p.cvsRank}</span>
+                      <span
+                        className="curated-form-tag"
+                        style={{ background: p.twin.secondaryHex }}
+                      >
+                        {p.twin.formBadge}
+                      </span>
+                    </span>
+                    <span className="curated-grade">Nutri {p.nutriGrade}</span>
+                  </div>
+                  <div className="curated-item-name">{p.name}</div>
+                  <div className="curated-item-meta">
+                    {p.brand} · {p.nutrition.kcal}kcal · 단백질 {p.nutrition.protein_g}g
+                  </div>
                 </button>
-              ))}
-            </div>
-          ) : (
-            <p className="sub-text">검색 결과가 없어요.</p>
-          )
+              );
+            })}
+          </div>
         ) : (
-          !error && <p role="status">제품 목록을 불러오는 중이에요...</p>
+          <p className="sub-text">검색 결과가 없어요. 다른 포장 형태나 제품명을 입력해 보세요.</p>
         )}
       </section>
 
-      {selected && (
-        <section className="card">
-          <div className="card-h">{selected.name}</div>
-          <p className="tiny" style={{ marginTop: 0 }}>{selected.brand} · 1일 영양성분 기준치(한국인 기준) 대비 %</p>
-          <div className="nut-grid">
-            {formatSafeNutrition(selected.nutrition).map((r) => (
-              <div key={r.key} className="nut-cell">
-                {r.label}
-                <b>{r.value == null ? "-" : `${r.value}${r.unit}`}</b>
-                <small>{r.dvPct == null ? "정보 없음" : `${r.dvPct}%`}</small>
-              </div>
-            ))}
+      <section className="card">
+        <div className="card-h">
+          <div>
+            <div>{selected.name}</div>
+            <div className="tiny" style={{ margin: "2px 0 0" }}>
+              {selected.brand} · {selected.servingLabel} · {selected.twin.formBadge}
+            </div>
           </div>
-          <div className="caution-box">
-            <b>Nutri-Score 계산식 참고값:</b> 등급 {selected.health.grade} (계산 점수 {selected.health.score})
-            <br />
-            영양성분 수치를 공개된 계산식에 넣은 참고 정보예요. 제품의 가치를 판단하는 기준이 아니에요.
-          </div>
+          <AddToShoppingButton productId={selected.id} name={selected.name} />
+        </div>
 
-          <div className="card-h" style={{ marginTop: 14 }}>비슷한 대체품 3개</div>
-          {alt ? (
-            alt.items.length ? (
-              alt.items.map((r) => {
-                const p = alt.products[r.id];
-                if (!p) return null;
-                const na = (v: number | null | undefined) => (typeof v === "number" ? v : null);
-                const diff = (k: string, unit: string, label: string) => {
-                  const a = na(p.nutrition[k]);
-                  const b = na(selected.nutrition[k]);
-                  return a == null || b == null ? null : `${label} ${a}${unit} (선택 제품 ${b}${unit})`;
-                };
-                const facts = [diff("sodium_mg", "mg", "나트륨"), diff("sugar_g", "g", "당류")].filter(Boolean);
-                return (
-                  <div key={r.id}>
-                    <ProductRow product={p} ratings={ratings} result={r} />
-                    {facts.length > 0 && <p className="tiny">{facts.join(" · ")}</p>}
+        <NutrientStudio
+          productName={selected.name}
+          rows={toExactNutritionRows(selected.nutrition)}
+          curatedProduct={selected}
+        />
+
+        <div className="caution-box" style={{ marginTop: 12 }}>
+          <b>Nutri-Score 참고값:</b> 등급 {selected.nutriGrade} (계산 점수 {selected.nutriScore}) · {selected.factNote}
+          <br />
+          영양성분 8개 항목을 공개된 계산식에 넣은 참고 정보예요. 제품의 가치를 단정하는 기준이 아니에요.
+        </div>
+
+        <div className="card-h" style={{ marginTop: 14 }}>포장·영양 대체품 3개</div>
+        <NutriCompareChart selected={selectedChartObj} alternatives={altChartObjs} />
+
+        <div className="alt-curated-list">
+          {alternatives.map((altProd) => {
+            const pDiff = Number((altProd.nutrition.protein_g - selected.nutrition.protein_g).toFixed(1));
+            const sDiff = Number((altProd.nutrition.sugar_g - selected.nutrition.sugar_g).toFixed(1));
+            const naDiff = altProd.nutrition.sodium_mg - selected.nutrition.sodium_mg;
+            const recMeta = CATS[altProd.recycleCategory];
+            return (
+              <div key={altProd.id} className="alt-curated-row">
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <div className="sp">
+                    <div className="row" style={{ gap: 6, alignItems: "center", marginBottom: 3 }}>
+                      <span
+                        className="curated-form-tag"
+                        style={{ background: altProd.twin.secondaryHex }}
+                      >
+                        {altProd.twin.formBadge}
+                      </span>
+                      <span className="tiny" style={{ margin: 0 }}>
+                        {recMeta.icon} {recMeta.short} · Nutri {altProd.nutriGrade}
+                      </span>
+                    </div>
+                    <b style={{ fontSize: 14 }}>{altProd.name}</b>
+                    <div className="tiny" style={{ marginTop: 3 }}>
+                      단백질 {altProd.nutrition.protein_g}g ({pDiff >= 0 ? `+${pDiff}` : pDiff}g) · 당류 {altProd.nutrition.sugar_g}g ({sDiff >= 0 ? `+${sDiff}` : sDiff}g) · 나트륨 {altProd.nutrition.sodium_mg}mg ({naDiff >= 0 ? `+${naDiff}` : naDiff}mg)
+                    </div>
                   </div>
-                );
-              })
-            ) : (
-              <p className="sub-text" style={{ marginBottom: 0 }}>비슷한 대체품을 찾지 못했어요.</p>
-            )
-          ) : (
-            !error && <p role="status">대체품을 찾는 중이에요...</p>
-          )}
-        </section>
-      )}
+                  <div className="row nowrap" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => {
+                        setActiveCat(altProd.category);
+                        setSelected(altProd);
+                      }}
+                    >
+                      3D 보기
+                    </button>
+                    <AddToShoppingButton productId={altProd.id} name={altProd.name} />
+                  </div>
+                </div>
+                <div style={{ marginTop: 6 }}>
+                  <RateButtons product={curatedToChartProduct(altProd)} ratings={ratings} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 };
@@ -321,10 +456,17 @@ const NutriSeg: React.FC<{ ratings: Ratings }> = ({ ratings }) => {
 /* ───────── 탭 루트 ───────── */
 const RecTab: React.FC = () => {
   const { derived } = useAppData();
-  const [seg, setSeg] = useState<Seg>("rank");
-  const [state, setState] = useState<{ status: "loading" | "ready" | "error"; synthetic: boolean; message: string }>({
+  const seg = useAppStore((s) => s.recSeg);
+  const setSeg = useAppStore((s) => s.setRecSeg);
+  const [state, setState] = useState<{
+    status: "loading" | "ready" | "error";
+    synthetic: boolean;
+    evalData: Record<string, unknown> | null;
+    message: string;
+  }>({
     status: "loading",
     synthetic: false,
+    evalData: null,
     message: "",
   });
 
@@ -332,8 +474,8 @@ const RecTab: React.FC = () => {
     let alive = true;
     recClient
       .load()
-      .then((r) => alive && setState({ status: "ready", synthetic: r.synthetic, message: "" }))
-      .catch((e) => alive && setState({ status: "error", synthetic: false, message: errMsg(e) }));
+      .then((r) => alive && setState({ status: "ready", synthetic: r.synthetic, evalData: r.evalData, message: "" }))
+      .catch((e) => alive && setState({ status: "error", synthetic: false, evalData: null, message: errMsg(e) }));
     return () => {
       alive = false;
     };
@@ -341,7 +483,7 @@ const RecTab: React.FC = () => {
 
   return (
     <div style={{ minWidth: 0 }}>
-      <div className="seg-bar" role="tablist" aria-label="신상·영양 구분">
+      <div className="seg-bar" role="tablist" aria-label="영양 정보 구분">
         {SEGS.map((s) => (
           <button
             key={s.id}
@@ -356,6 +498,8 @@ const RecTab: React.FC = () => {
           </button>
         ))}
       </div>
+
+      <ShoppingListCard />
 
       {state.status === "loading" && (
         <section className="card" role="status" aria-live="polite">
@@ -383,7 +527,7 @@ const RecTab: React.FC = () => {
               exit={{ opacity: 0, y: -6 }}
               transition={TOSS_FAST_EASE}
             >
-              {seg === "rank" && <RankSeg ratings={derived.ratings} />}
+              {seg === "rank" && <RankSeg ratings={derived.ratings} evalData={state.evalData} />}
               {seg === "rate" && <RateSeg ratings={derived.ratings} />}
               {seg === "nutri" && <NutriSeg ratings={derived.ratings} />}
             </motion.div>
@@ -396,8 +540,8 @@ const RecTab: React.FC = () => {
 
 export const recModule: FeatureModule = {
   id: "rec",
-  name: "신상·영양",
-  description: "취향 80% 이상 신상 레이더, 맞춤 추천, 취향 평가, 영양 기준치와 대체품",
-  navItem: { id: "rec", label: "신상·영양", icon: "rec", order: 3 },
+  name: "영양 정보",
+  description: "7대 포장 형태별 3D 실물 모형, 결측 0% 영양 기준치 시각화, 맞춤 추천과 대체품",
+  navItem: { id: "rec", label: "영양 정보", icon: "rec", order: 3 },
   Component: RecTab,
 };

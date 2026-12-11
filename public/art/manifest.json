@@ -1,0 +1,48 @@
+{
+ "frame": 360,
+ "items": {
+  "box": {
+   "states": 3,
+   "frames": 12
+  },
+  "can": {
+   "states": 2,
+   "frames": 12
+  },
+  "carton": {
+   "states": 2,
+   "frames": 12
+  },
+  "glass": {
+   "states": 2,
+   "frames": 12
+  },
+  "pet": {
+   "states": 3,
+   "frames": 12
+  },
+  "styro": {
+   "states": 3,
+   "frames": 12
+  },
+  "tray": {
+   "states": 3,
+   "frames": 12
+  },
+  "vinyl": {
+   "states": 2,
+   "frames": 12
+  }
+ },
+ "bins": [
+  "can",
+  "carton",
+  "general",
+  "glass",
+  "paper",
+  "pet",
+  "plastic",
+  "styro",
+  "vinyl"
+ ]
+}

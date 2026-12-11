@@ -1,19 +1,37 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { FeatureModule } from "@/core/featureRegistry";
 import { useAppStore } from "@/core/featureRegistry";
 import { useAppData } from "@/core/useAppData";
 import { appendEvent, updatePrefs } from "@/core/db";
 import { CATS } from "@/domain/kb";
 import type { CategoryId } from "@/domain/schemas";
-import { HARD_LIMITS, canDispatchNotification } from "@/domain/feedbackLoop";
+import { HARD_LIMITS } from "@/domain/feedbackLoop";
+import { extractScheduleFromPublicRule } from "@/domain/agent";
+import { MoveDiffNote, OutingBasketCard, OutingScheduleCard } from "@/features/daily/components";
+import { RegionalInsightsChart } from "@/shared/components/FintechCharts";
+import {
+  loadDropoffBundle,
+  resolveRegionSpatialData,
+  type DropoffBundleJson,
+  type DropoffPoint,
+  type HousingPresetId,
+} from "@/domain/localDropoff";
+import { PublicRule3DStage } from "./PublicRule3DStage";
+import { LocalDropoffRadarCard } from "./LocalDropoffRadarCard";
+import { RecycleCalendarCard } from "./RecycleCalendarCard";
 
 const DAYS = ["월", "화", "수", "목", "금", "토", "일"];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const STALE_LIMIT = "2020-10";
-const MAX_LIST = 30;
+const MAX_LIST = 10;
 
 const dash = (v: string | undefined | null) => (v && v.trim() ? v : "정보 없음");
 const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
+const formatHouseholds = (n: number | null | undefined, ratio: number | null | undefined) => {
+  if (typeof n !== "number") return null;
+  const man = n >= 10000 ? `${(n / 10000).toFixed(1)}만` : `${n.toLocaleString("ko-KR")}`;
+  return typeof ratio === "number" ? `1인가구 ${man} · ${ratio.toFixed(1)}%` : `1인가구 ${man}`;
+};
 
 const DayToggles: React.FC<{ label: string; value: string[]; onChange: (v: string[]) => void }> = ({ label, value, onChange }) => (
   <div style={{ marginBottom: 12 }}>
@@ -48,15 +66,51 @@ const LocalTab: React.FC = () => {
   const [generalDays, setGeneralDays] = useState<string[]>(prefs.homeSchedule?.generalDays ?? []);
   const [recycleTime, setRecycleTime] = useState(prefs.homeSchedule?.recycleTime ?? "20:00");
   const [buildingNote, setBuildingNote] = useState(prefs.homeSchedule?.buildingNote ?? "");
+  const [dropoffBundle, setDropoffBundle] = useState<DropoffBundleJson | null>(null);
+  const [housingPreset, setHousingPreset] = useState<HousingPresetId>("villa");
+  const [selectedDropoffId, setSelectedDropoffId] = useState<string | null>(null);
+  const [osmExtra, setOsmExtra] = useState<DropoffPoint[]>([]);
+  const [forcedMapLayer, setForcedMapLayer] = useState<0 | 1 | 2 | null>(null);
+
+  useEffect(() => {
+    void loadDropoffBundle().then((b) => {
+      if (b) setDropoffBundle(b);
+    });
+  }, []);
+
+  useEffect(() => {
+    setOsmExtra([]);
+    setSelectedDropoffId(null);
+  }, [publicRule?.id]);
+
+  const spatial = useMemo(() => {
+    const base = resolveRegionSpatialData(publicRule, dropoffBundle);
+    if (!osmExtra.length) return base;
+    const seen = new Set(base.dropoffs.map((d) => d.id));
+    return {
+      ...base,
+      dropoffs: [...base.dropoffs, ...osmExtra.filter((o) => !seen.has(o.id))],
+    };
+  }, [publicRule, dropoffBundle, osmExtra]);
+
+  useEffect(() => {
+    if (!prefs.homeSchedule) return;
+    setRecycleDays(prefs.homeSchedule.recycleDays);
+    setGeneralDays(prefs.homeSchedule.generalDays);
+    setRecycleTime(prefs.homeSchedule.recycleTime);
+    setBuildingNote(prefs.homeSchedule.buildingNote);
+  }, [prefs.homeSchedule?.confirmedAt]);
 
   const regions = regionalBundle?.regions ?? [];
-  const sidoList = useMemo(() => Array.from(new Set(regions.map((r) => r.sido))), [regions]);
+  const sidoList = useMemo(() => Array.from(new Set(regions.map((r) => r.sido))).sort((a, b) => a.localeCompare(b, "ko")), [regions]);
   const filtered = useMemo(() => {
     const q = query.trim().replace(/\s+/g, "");
-    return regions.filter((r) => {
-      if (sido !== "전체" && r.sido !== sido) return false;
-      return !q || `${r.sido}${r.sigungu}`.replace(/\s+/g, "").includes(q);
-    });
+    return regions
+      .filter((r) => {
+        if (sido !== "전체" && r.sido !== sido) return false;
+        return !q || `${r.sido}${r.sigungu}`.replace(/\s+/g, "").includes(q);
+      })
+      .sort((a, b) => (b.singleHouseholds ?? -1) - (a.singleHouseholds ?? -1) || a.id.localeCompare(b.id, "ko"));
   }, [regions, query, sido]);
 
   const stale = !!publicRule && (publicRule.refDate || "").slice(0, 7) <= STALE_LIMIT;
@@ -93,51 +147,78 @@ const LocalTab: React.FC = () => {
     showToast("우리 집 배출 일정을 저장했어요.");
   };
 
-  const dryRun = () => {
-    const res = canDispatchNotification(derived, prefs);
-    if (!res.allowed) {
-      showToast(res.reason ?? "지금은 알림을 보낼 수 없어요.");
+  const autoFillFromPublic = async () => {
+    if (!publicRule) {
+      showToast("먼저 우리 동네를 선택해 주세요.");
       return;
     }
-    showToast("발송 가능 상태예요 (사전 점검만 실행해 하루 예산은 차감하지 않았어요).");
+    const extracted = extractScheduleFromPublicRule(publicRule);
+    setRecycleDays(extracted.recycleDays);
+    setGeneralDays(extracted.generalDays);
+    setRecycleTime(extracted.recycleTime);
+    setBuildingNote(extracted.buildingNote);
+    await updatePrefs({
+      homeSchedule: { ...extracted, confirmedAt: Date.now() },
+    });
+    await appendEvent("HOME_SCHEDULE_CONFIRMED", extracted);
+    showToast(`${publicRule.sigungu} 공공 규칙에서 배출 일정을 자동으로 채웠어요.`);
   };
 
   const current = regions.find((r) => r.id === prefs.regionId) ?? null;
-  const layerRows: Array<[string, string, boolean]> = [
-    ["1층 · 전국 공통", "환경부 기본 분리배출 원칙", true],
-    ["2층 · 우리 시군구", publicRule ? `${publicRule.sido} ${publicRule.sigungu} 공공데이터` : "동네를 고르면 적용돼요", !!publicRule],
-    ["3층 · 우리 집", prefs.homeSchedule ? "직접 확인한 일정 적용 중" : "아래에서 직접 확인·저장해요", !!prefs.homeSchedule],
-  ];
 
   return (
     <div>
-      <div className="card">
-        <h2 className="card-h">3단계 규칙 엔진</h2>
-        <p className="sub-text">전국 공통 → 우리 시군구 → 우리 집 순서로 더 정확한 규칙이 우선 적용돼요.</p>
-        {layerRows.map(([t, d, on]) => (
-          <div key={t} className="row nowrap" style={{ minHeight: 44 }}>
-            <span className={`pill ${on ? "ok" : "warn"}`}>{on ? "적용 중" : "대기"}</span>
-            <div className="sp">
-              <b style={{ fontSize: 14 }}>{t}</b>
-              <div className="tiny">{d}</div>
-            </div>
-          </div>
-        ))}
-      </div>
+      <PublicRule3DStage
+        publicRule={publicRule}
+        homeSchedule={prefs.homeSchedule}
+        spatial={spatial}
+        housingPreset={housingPreset}
+        onHousingPresetChange={setHousingPreset}
+        selectedDropoffId={selectedDropoffId}
+        forcedLayer={forcedMapLayer}
+      />
+
+      <LocalDropoffRadarCard
+        spatial={spatial}
+        selectedDropoffId={selectedDropoffId}
+        onSelectDropoff={(id) => {
+          setSelectedDropoffId(id);
+          setForcedMapLayer(2);
+          showToast("3층 우리 집 지적도 3D 지도에 보행 동선을 표시했어요.");
+        }}
+        onMergeOsmDropoffs={(pts) => {
+          setOsmExtra(pts);
+          if (pts[0]) {
+            setSelectedDropoffId(pts[0].id);
+            setForcedMapLayer(2);
+          }
+        }}
+      />
+
+      <RecycleCalendarCard
+        regionLabel={publicRule ? `${publicRule.sido} ${publicRule.sigungu}` : null}
+        homeRecycleDays={prefs.homeSchedule?.recycleDays}
+        publicRecycleDay={publicRule?.recycleDay}
+      />
 
       <div className="card">
-        <h2 className="card-h">우리 동네 찾기</h2>
+        <h2 className="card-h">
+          <span>우리 동네 찾기</span>
+          <span className="pill info">1인가구 많은 순 TOP {MAX_LIST}</span>
+        </h2>
         {!regionalBundle ? (
           <p className="sub-text">시군구 규칙 데이터를 불러오는 중이에요…</p>
         ) : (
           <>
-            <p className="tiny">전국 {regionalBundle.count}개 시군구 · 수집일 {regionalBundle.collectedAt}</p>
+            <p className="tiny">
+              전국 {regionalBundle.count}개 시군구 · {regionalBundle.singleHouseholdRefDate ? `1인가구 기준 ${regionalBundle.singleHouseholdRefDate}` : `수집일 ${regionalBundle.collectedAt}`}
+            </p>
             <div className="row" style={{ marginBottom: 8 }}>
               <input
                 className="input-box"
                 style={{ flex: "1 1 160px", minWidth: 0 }}
                 type="search"
-                placeholder="시군구 이름 검색 (예: 마포)"
+                placeholder="시군구 이름 검색 (예: 관악, 수원)"
                 aria-label="시군구 검색"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -155,21 +236,36 @@ const LocalTab: React.FC = () => {
                 ))}
               </select>
             </div>
-            <p className="tiny">검색 결과 {filtered.length}곳{filtered.length > MAX_LIST ? ` (앞의 ${MAX_LIST}곳만 표시)` : ""}</p>
-            <div style={{ display: "grid", gap: 6 }}>
-              {filtered.slice(0, MAX_LIST).map((r) => {
+            <p className="tiny">
+              검색 결과 {filtered.length}곳{filtered.length > MAX_LIST ? ` · 1인가구 많은 순 앞의 ${MAX_LIST}곳만 표시` : " · 1인가구 많은 순"}
+            </p>
+            <RegionalInsightsChart
+              filtered={filtered}
+              allRows={regions}
+              selectedId={prefs.regionId}
+              onSelect={(id) => void selectRegion(id)}
+              refDateLabel={regionalBundle.singleHouseholdRefDate}
+            />
+            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
+              {filtered.slice(0, MAX_LIST).map((r, idx) => {
                 const on = r.id === prefs.regionId;
+                const hh = formatHouseholds(r.singleHouseholds, r.singleHouseholdRatio);
                 return (
                   <button
                     key={r.id}
                     type="button"
-                    className={`chip${on ? " on" : ""}`}
-                    style={{ minHeight: 44, justifyContent: "space-between", width: "100%", textAlign: "left" }}
+                    className={`chip region-row-btn${on ? " on" : ""}`}
                     aria-pressed={on}
                     onClick={() => void selectRegion(r.id)}
                   >
-                    <span>{r.sido} {r.sigungu}</span>
-                    <span className="tiny" style={{ margin: 0 }}>{on ? "선택됨" : "선택"}</span>
+                    <span className="row nowrap" style={{ gap: 8, minWidth: 0 }}>
+                      <span className="rank-dot">{idx + 1}</span>
+                      <span style={{ fontWeight: 700 }}>{r.sido} {r.sigungu}</span>
+                    </span>
+                    <span className="row nowrap" style={{ gap: 6, flexShrink: 0 }}>
+                      {hh && <span className="tiny region-hh">{hh}</span>}
+                      <span className={`pill${on ? " ok" : ""}`} style={{ fontSize: 11 }}>{on ? "선택됨" : "선택"}</span>
+                    </span>
                   </button>
                 );
               })}
@@ -226,6 +322,7 @@ const LocalTab: React.FC = () => {
                 </p>
               );
             })}
+            <MoveDiffNote />
           </div>
         )}
       </div>
@@ -251,13 +348,23 @@ const LocalTab: React.FC = () => {
           onChange={(e) => setBuildingNote(e.target.value)}
           style={{ marginBottom: 12 }}
         />
-        <button type="button" className="btn pri" style={{ width: "100%" }} onClick={() => void saveSchedule()}>
-          우리 집 일정 저장하기
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" className="btn pri sp" onClick={() => void saveSchedule()}>
+            우리 집 일정 저장하기
+          </button>
+          {publicRule && (
+            <button type="button" className="btn" onClick={() => void autoFillFromPublic()}>
+              공공 규칙 자동 채우기
+            </button>
+          )}
+        </div>
         {prefs.homeSchedule && (
           <p className="tiny">마지막 확인: {new Date(prefs.homeSchedule.confirmedAt).toLocaleDateString("ko-KR")}</p>
         )}
       </div>
+
+      <OutingScheduleCard />
+      <OutingBasketCard />
 
       <div className="card">
         <h2 className="card-h">알림 예산 · 방해 금지 시간</h2>
@@ -296,9 +403,6 @@ const LocalTab: React.FC = () => {
         <div className="meter" aria-hidden="true">
           <i style={{ width: `calc(${Math.min(1, derived.todayNotifs / HARD_LIMITS.N_DAY_NOTIF) * 100}% - 4px)` }} />
         </div>
-        <button type="button" className="btn" style={{ width: "100%" }} onClick={() => void dryRun()}>
-          알림 발송 테스트 (실제 발송 없음)
-        </button>
       </div>
     </div>
   );

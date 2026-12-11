@@ -18,13 +18,7 @@ export default defineConfig({
       ? [
           VitePWA({
       registerType: "autoUpdate",
-      includeAssets: [
-        "icons/icon-192.png",
-        "icons/icon-512.png",
-        "assets/sprites.png",
-        "assets/fonts/galmuri/Galmuri11.woff2",
-        "assets/fonts/galmuri/Galmuri11-Bold.woff2",
-      ],
+      includeAssets: [],
       manifest: {
         name: "아름다운 세상 v3 · 분리배출 동반자",
         short_name: "아름다운 세상",
@@ -33,7 +27,7 @@ export default defineConfig({
         start_url: "./",
         scope: "./",
         display: "standalone",
-        orientation: "portrait-primary",
+        orientation: "any",
         background_color: "#fff6e3",
         theme_color: "#fff6e3",
         icons: [
@@ -43,15 +37,26 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,woff2,png,svg}"],
-        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        inlineWorkboxRuntime: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        globPatterns: ["**/*.{js,css,html,woff2,png,svg,webp,json}"],
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         runtimeCaching: [
           {
             urlPattern: /\/data\/.+\.json$/,
-            handler: "StaleWhileRevalidate",
+            handler: "CacheFirst",
             options: {
               cacheName: "areum-v3-data",
-              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              expiration: { maxEntries: 16, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/gh\/orioncactus\/pretendard/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "areum-v3-fonts",
+              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 30 },
             },
           },
         ],
@@ -70,6 +75,7 @@ export default defineConfig({
         manualChunks: {
           vendor: ["react", "react-dom", "dexie", "dexie-react-hooks", "zod", "zustand"],
           motion: ["framer-motion", "canvas-confetti"],
+          three: ["three"],
         },
       },
     },

@@ -6,15 +6,20 @@ import { appendEvent, updatePrefs } from "@/core/db";
 import type { CategoryId } from "@/domain/schemas";
 import { CATS } from "@/domain/kb";
 import { checkRuleConflict, dayKey, type MaterializedScan } from "@/domain/feedbackLoop";
-import { computeCategoryShares, computeECE, computeLast14Days } from "@/domain/stats";
+import { computeCategoryShares, computeECE } from "@/domain/stats";
 import { AnimatePresence, motion } from "framer-motion";
 import { TOSS_FAST_EASE, TossCard } from "@/shared/motion/toss";
 import { MiniGamesHub } from "./MiniGamesHub";
+import { RecyclingBook3D } from "./RecyclingBook3D";
+import { UpcycleCraft3D } from "./UpcycleCraft3D";
 import { BottomSheet } from "@/shared/ui/BottomSheet";
 import { BlobThumb } from "@/shared/ui/BlobThumb";
+import { LearnAnalyticsCharts } from "@/shared/components/FintechCharts";
 
-type Seg = "scans" | "quiz" | "mistakes" | "stats";
+type Seg = "book" | "craft" | "scans" | "quiz" | "mistakes" | "stats";
 const SEGS: Array<{ id: Seg; label: string }> = [
+  { id: "book", label: "입체 도감" },
+  { id: "craft", label: "3D 공예" },
   { id: "scans", label: "기록" },
   { id: "quiz", label: "퀴즈·게임" },
   { id: "mistakes", label: "오답관" },
@@ -352,10 +357,8 @@ const StatsSeg: React.FC = () => {
   const showToast = useAppStore((s) => s.showToast);
   const [reviewOpen, setReviewOpen] = useState(false);
 
-  const days = useMemo(() => computeLast14Days(derived.scans), [derived.scans]);
   const shares = useMemo(() => computeCategoryShares(derived.scans), [derived.scans]);
   const ece = useMemo(() => computeECE(derived.scans), [derived.scans]);
-  const maxTotal = Math.max(1, ...days.map((d) => d.total));
   const weekAgo = Date.now() - 7 * 864e5;
   const weekScans = derived.scans.filter((s) => s.ts >= weekAgo);
   const seen = prefs.weeklyReviewSeenAt != null && dayKey(prefs.weeklyReviewSeenAt) === dayKey(Date.now());
@@ -365,10 +368,6 @@ const StatsSeg: React.FC = () => {
     setReviewOpen(false);
     showToast("이번 주 회고를 확인했어요.");
   }
-
-  const W = 336;
-  const H = 120;
-  const bw = W / days.length;
 
   return (
     <div>
@@ -385,8 +384,15 @@ const StatsSeg: React.FC = () => {
         </button>
       </section>
 
+      <LearnAnalyticsCharts
+        scans={derived.scans}
+        mastery={derived.mastery}
+        um2Acc={derived.um2IndependentAcc}
+        weeklyActiveDays={derived.weeklyActiveDays}
+      />
+
       <section className="card">
-        <div className="card-h">나의 학습 지표</div>
+        <div className="card-h">자립 지표 요약</div>
         <div className="grid-2">
           <div>
             <b>{pct(derived.um2IndependentAcc)}</b>
@@ -396,35 +402,7 @@ const StatsSeg: React.FC = () => {
             <b>{pct(derived.um5HelpDependency)}</b>
             <p className="tiny" style={{ margin: 0 }}>안내에 기댄 비율 (UM5) · 낮을수록 스스로 해요</p>
           </div>
-          <div>
-            <b>{derived.weeklyActiveDays}일</b>
-            <p className="tiny" style={{ margin: 0 }}>이번 주 활동한 날</p>
-          </div>
         </div>
-      </section>
-
-      <section className="card">
-        <div className="card-h">최근 14일 확인 횟수</div>
-        <svg viewBox={`0 0 ${W} ${H + 18}`} style={{ width: "100%", height: "auto", display: "block" }} role="img" aria-label="최근 14일 일별 스캔 횟수 막대그래프">
-          <line x1="0" y1={H} x2={W} y2={H} stroke="var(--ol)" strokeWidth="1" />
-          {days.map((d, i) => {
-            const h = (d.total / maxTotal) * (H - 18);
-            return (
-              <g key={d.key}>
-                <rect x={i * bw + 4} y={H - h} width={bw - 8} height={h} fill="var(--green)" />
-                {d.total > 0 && (
-                  <text x={i * bw + bw / 2} y={H - h - 4} textAnchor="middle" fontSize="10" fill="var(--ink)">
-                    {d.total}
-                  </text>
-                )}
-                <text x={i * bw + bw / 2} y={H + 13} textAnchor="middle" fontSize="10" fill="var(--sub)">
-                  {d.label}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-        <p className="tiny" style={{ marginBottom: 0 }}>이번 주 {weekScans.length}건 · 아래 숫자는 날짜예요.</p>
       </section>
 
       <section className="card">
@@ -515,7 +493,8 @@ const StatsSeg: React.FC = () => {
 
 /* ───────── 탭 루트 ───────── */
 const LearnTab: React.FC = () => {
-  const [seg, setSeg] = useState<Seg>("scans");
+  const seg = useAppStore((s) => s.learnSeg);
+  const setSeg = useAppStore((s) => s.setLearnSeg);
   return (
     <div style={{ minWidth: 0 }}>
       <div className="seg-bar" role="tablist" aria-label="기록·학습 구분">
@@ -542,6 +521,8 @@ const LearnTab: React.FC = () => {
           transition={TOSS_FAST_EASE}
           style={{ minWidth: 0 }}
         >
+          {seg === "book" && <RecyclingBook3D />}
+          {seg === "craft" && <UpcycleCraft3D />}
           {seg === "scans" && <ScansSeg />}
           {seg === "quiz" && <QuizSeg />}
           {seg === "mistakes" && <MistakesSeg />}

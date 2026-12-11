@@ -83,6 +83,7 @@ export const PileScannerCard: React.FC<PileScannerCardProps> = ({
   const [addMode, setAddMode] = useState(false);
   const [useEnhanced, setUseEnhanced] = useState(Boolean(session.enhancedPreviewUrl));
   const [maskPiiOverlay, setMaskPiiOverlay] = useState(applyPiiBlur);
+  const [showGaussian, setShowGaussian] = useState(true);
   const [nameInput, setNameInput] = useState("");
   const [saving, setSaving] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -274,13 +275,106 @@ export const PileScannerCard: React.FC<PileScannerCardProps> = ({
         )}
       </div>
 
-      {/* 인터랙티브 묶음 사진 + 바운딩 박스 오버레이 */}
+      {/* 인터랙티브 묶음 사진 + 가우스 공간 벡터 SVG + 바운딩 박스 오버레이 */}
       <div
         ref={stageRef}
         className={`pile-stage ${addMode ? "add-mode" : ""}`}
         onClick={handleStageClick}
       >
         <img src={previewSrc} alt="분류할 쓰레기 묶음 사진" className="pile-img" />
+        {showGaussian && (
+          <svg
+            className="gaussian-svg-overlay"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-label="물체별 가우스 분포 타원 및 고유벡터 시각화"
+          >
+            <defs>
+              <radialGradient id="gaussGlowSel" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.34" />
+                <stop offset="65%" stopColor="#0d7377" stopOpacity="0.12" />
+                <stop offset="100%" stopColor="#0d7377" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="gaussGlowDim" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#0d9488" stopOpacity="0.18" />
+                <stop offset="100%" stopColor="#0d9488" stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            {session.regions.map((r) => {
+              const g = r.cues.gaussian;
+              if (!g) return null;
+              const isSel = r.id === selectedRegion?.id;
+              const cx = g.spatial.muX * 100;
+              const cy = g.spatial.muY * 100;
+              const rx1 = g.spatial.rx1 * 100;
+              const ry1 = g.spatial.ry1 * 100;
+              const rx2 = g.spatial.rx2 * 100;
+              const ry2 = g.spatial.ry2 * 100;
+              const v1x = cx + g.spatial.v1[0] * rx2;
+              const v1y = cy + g.spatial.v1[1] * rx2;
+              const v2x = cx + g.spatial.v2[0] * ry2;
+              const v2y = cy + g.spatial.v2[1] * ry2;
+              return (
+                <g key={`gv-${r.id}`} opacity={isSel ? 1 : 0.45}>
+                  <ellipse
+                    cx={cx}
+                    cy={cy}
+                    rx={rx2}
+                    ry={ry2}
+                    transform={`rotate(${g.spatial.angleDeg} ${cx} ${cy})`}
+                    fill={isSel ? "url(#gaussGlowSel)" : "url(#gaussGlowDim)"}
+                    stroke={isSel ? "#14b8a6" : "#64748b"}
+                    strokeWidth={isSel ? 0.55 : 0.3}
+                    strokeDasharray="1.8 1.2"
+                  />
+                  <ellipse
+                    cx={cx}
+                    cy={cy}
+                    rx={rx1}
+                    ry={ry1}
+                    transform={`rotate(${g.spatial.angleDeg} ${cx} ${cy})`}
+                    fill="none"
+                    stroke={isSel ? "#0f766e" : "#94a3b8"}
+                    strokeWidth={isSel ? 0.65 : 0.32}
+                  />
+                  {/* Primary & Secondary Eigenvectors v1, v2 */}
+                  <line
+                    x1={cx}
+                    y1={cy}
+                    x2={v1x}
+                    y2={v1y}
+                    stroke={isSel ? "#0d9488" : "#64748b"}
+                    strokeWidth={isSel ? 0.75 : 0.35}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={cx}
+                    y1={cy}
+                    x2={v2x}
+                    y2={v2y}
+                    stroke={isSel ? "#f59e0b" : "#94a3b8"}
+                    strokeWidth={isSel ? 0.55 : 0.28}
+                    strokeLinecap="round"
+                  />
+                  <circle cx={cx} cy={cy} r={isSel ? 1.15 : 0.7} fill="#0d7377" stroke="#ffffff" strokeWidth="0.38" />
+                  {isSel &&
+                    g.keypoints.map((kp, ki) => (
+                      <circle
+                        key={ki}
+                        cx={kp.x * 100}
+                        cy={kp.y * 100}
+                        r={0.6 + kp.weight * 0.65}
+                        fill="#14b8a6"
+                        fillOpacity="0.88"
+                        stroke="#ffffff"
+                        strokeWidth="0.32"
+                      />
+                    ))}
+                </g>
+              );
+            })}
+          </svg>
+        )}
         {session.regions.map((r) => {
           const a = assignments[r.id];
           const isSel = r.id === selectedRegion?.id;
@@ -336,6 +430,14 @@ export const PileScannerCard: React.FC<PileScannerCardProps> = ({
             대비 보정 {useEnhanced ? "ON" : "OFF"}
           </button>
         )}
+        <button
+          type="button"
+          className={`btn sm ${showGaussian ? "pri" : ""}`}
+          aria-pressed={showGaussian}
+          onClick={() => setShowGaussian((v) => !v)}
+        >
+          가우스 벡터 {showGaussian ? "ON" : "OFF"}
+        </button>
         <button
           type="button"
           className={`btn sm ${maskPiiOverlay ? "dark" : ""}`}
@@ -415,6 +517,84 @@ export const PileScannerCard: React.FC<PileScannerCardProps> = ({
               )}
             </div>
           </div>
+
+          {/* 0) 3단계 가우스 벡터 인식 근거 및 정확도 보정 패널 */}
+          {selectedRegion.cues.gaussian && (
+            <div className="gaussian-card" aria-label="가우스 벡터 인식 분석">
+              <div className="gaussian-head">
+                <div>
+                  <span className="eyebrow-tag">GAUSSIAN VECTOR RECOGNITION · 3-STAGE</span>
+                  <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                    가우스 벡터 추정: {CATS[selectedRegion.cues.gaussian.topCategory].icon}{" "}
+                    {CATS[selectedRegion.cues.gaussian.topCategory].name}{" "}
+                    <span className="pill ok" style={{ marginLeft: 4 }}>
+                      {selectedRegion.cues.gaussian.topConfidence}%
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn sm pri"
+                  onClick={() => {
+                    const topCat = selectedRegion.cues.gaussian.topCategory;
+                    updateAssignment(selectedRegion.id, {
+                      category: topCat,
+                      label: selectedAssign.label.startsWith("영역 #") ? CATS[topCat].name : selectedAssign.label,
+                    });
+                  }}
+                >
+                  이 추정 적용
+                </button>
+              </div>
+
+              {/* 3-stage pipeline progress badges */}
+              <div className="gaussian-stages">
+                {selectedRegion.cues.gaussian.stages.map((st) => (
+                  <div key={st.stage} className="gaussian-stage-pill">
+                    <div className="gaussian-stage-top">
+                      <b>S{st.stage} {st.name}</b>
+                      <span>{st.metric}</span>
+                    </div>
+                    <div className="tiny" style={{ margin: 0 }}>{st.detail}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Top 4 contributing Gaussian feature vector axes */}
+              <div className="gaussian-dims">
+                {selectedRegion.cues.gaussian.featureDims.slice(0, 4).map((dim) => (
+                  <div key={dim.id} className="gaussian-dim-row">
+                    <span className="gaussian-dim-lbl">{dim.label}</span>
+                    <div className="gaussian-dim-bar">
+                      <span style={{ width: `${dim.contribution}%` }} />
+                    </div>
+                    <span className="gaussian-dim-z">
+                      {dim.zScore >= 0 ? `+${dim.zScore}` : dim.zScore}σ
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Candidate posterior chips */}
+              <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                {selectedRegion.cues.gaussian.candidates.map((cand) => (
+                  <button
+                    key={cand.category}
+                    type="button"
+                    className={`chip${selectedAssign.category === cand.category ? " on" : ""}`}
+                    onClick={() =>
+                      updateAssignment(selectedRegion.id, {
+                        category: cand.category,
+                        label: selectedAssign.label.startsWith("영역 #") ? CATS[cand.category].name : selectedAssign.label,
+                      })
+                    }
+                  >
+                    {CATS[cand.category].icon} {CATS[cand.category].short} {cand.probability}%
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 품목명 빠른 입력 */}
           <form

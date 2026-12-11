@@ -126,15 +126,34 @@ function SheetTile({ name, x, y, size }: { name: string; x: number; y: number; s
   );
 }
 
-export const CharSprite: React.FC<{ skin: string; hat: string; size?: number }> = ({ skin, hat, size = 36 }) => {
-  const body = SHEET_POS[`char_${skin}`] ? `char_${skin}` : "char_green";
-  return (
-    <svg className="pix" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-      <SheetTile name={body} x={0} y={0} size={16} />
-      {SHEET_POS[`hat_${hat}`] && <SheetTile name={`hat_${hat}`} x={0} y={0} size={16} />}
-    </svg>
-  );
+const SKIN_BIN: Record<string, CategoryId> = { green: "carton", sky: "pet", sun: "plastic", rose: "general" };
+
+const BIN_HATS: Record<string, { rows: string[]; pal: Record<string, string> }> = {
+  sprout: { rows: ["......gg.gg.....", ".......ggg......", "........g.......", "........g......."], pal: { g: "#4cbf72" } },
+  cap: { rows: ["................", ".....oooooo.....", "....oCCCCCCo....", "...oCCCCCCCCCo.."], pal: { o: OL, C: "#3e98e0" } },
+  ribbon: { rows: ["................", "................", "...oRRo..oRRo...", "...oRRRooRRRo..."], pal: { o: OL, R: "#ff7a93" } },
+  crown: { rows: ["....Y..YY..Y....", "....YYYYYYYY....", "....YrYYYYrY....", "....oooooooo...."], pal: { o: OL, Y: "#ffd25e", r: "#e0525d" } },
 };
+
+function binCharRects(skin: string, hat: string) {
+  const friend = BIN_FRIENDS.find((f) => f.k === (SKIN_BIN[skin] || "carton")) || BIN_FRIENDS[0];
+  const pal = { o: OL, k: OL, w: "#fff", p: "#ff9fb0", ...friend.c };
+  const h = BIN_HATS[hat];
+  return (
+    <>
+      <g>{renderRects(BIN_LID, pal, 4)}</g>
+      <g>{renderRects(BIN_BODY, pal, 10)}</g>
+      <g>{renderRects(FACE_N, pal, 10)}</g>
+      {h && <g>{renderRects(h.rows, h.pal)}</g>}
+    </>
+  );
+}
+
+export const CharSprite: React.FC<{ skin: string; hat: string; size?: number }> = ({ skin, hat, size = 36 }) => (
+  <svg className="pix" width={size} height={size} viewBox="-3 0 22 22" shapeRendering="crispEdges" aria-hidden="true">
+    {binCharRects(skin, hat)}
+  </svg>
+);
 
 const ROOM_LAYOUT: Record<string, { s: string; size: number; at: Array<[number, number]> }> = {
   rug: { s: "rug", size: 24, at: [[56, 56], [80, 56]] },
@@ -151,7 +170,6 @@ export const RoomCanvas: React.FC<{ skin: string; hat: string; room: string[]; g
   room,
   graduatedCount = 0,
 }) => {
-  const body = SHEET_POS[`char_${skin}`] ? `char_${skin}` : "char_green";
   const order = ["rug", "window", "shelf", "lamp", "plant", "bin"];
   return (
     <svg className="room-svg" viewBox="0 0 160 80" role="img" aria-label="내 방" style={{ width: "100%", height: "auto", border: "2px solid var(--ol)" }}>
@@ -163,8 +181,9 @@ export const RoomCanvas: React.FC<{ skin: string; hat: string; room: string[]; g
         const r = ROOM_LAYOUT[id];
         return r.at.map(([x, y], i) => <SheetTile key={`${id}-${i}`} name={r.s} x={x} y={y} size={r.size} />);
       })}
-      <SheetTile name={body} x={64} y={24} size={32} />
-      {SHEET_POS[`hat_${hat}`] && <SheetTile name={`hat_${hat}`} x={64} y={24} size={32} />}
+      <svg x={64} y={24} width={32} height={32} viewBox="-3 0 22 22" shapeRendering="crispEdges">
+        {binCharRects(skin, hat)}
+      </svg>
       {graduatedCount > 0 && (
         <g>
           <rect x="6" y="64" width="60" height="12" fill="#2b2b3a" />

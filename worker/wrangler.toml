@@ -1,0 +1,10 @@
+name = "areum-world-api"
+main = "index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://marunn00.github.io,http://localhost:4174,http://127.0.0.1:4174,http://localhost:8003,http://127.0.0.1:8003"
+
+# Optional Google OAuth secrets (set via `npx wrangler secret put GOOGLE_CLIENT_ID`):
+# GOOGLE_CLIENT_ID
+# GOOGLE_CLIENT_SECRET
